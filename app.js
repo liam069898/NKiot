@@ -3430,6 +3430,47 @@ function renderPosScreen() {
         });
     }
 
+    // Thời gian bán: chỉ người có quyền `editTime` mới thấy và sửa được.
+    const timeRow = document.getElementById('pos-invoice-time-row');
+    const timeInput = document.getElementById('pos-invoice-time');
+    if (timeRow && timeInput) {
+        const allowed = hasPermission('editTime');
+        timeRow.classList.toggle('hidden', !allowed);
+        timeRow.classList.toggle('flex', allowed);
+        if (allowed) {
+            const isCustom = Boolean(curTab.invoiceTime);
+            const wanted = curTab.invoiceTime || toDateTimeLocalValue(new Date());
+            if (document.activeElement !== timeInput) timeInput.value = wanted;
+            timeInput.max = toDateTimeLocalValue(new Date());
+
+            timeRow.classList.toggle('bg-[#FFF6EE]', isCustom);
+            timeRow.classList.toggle('border-[#FED7AA]', isCustom);
+            timeRow.classList.toggle('bg-white', !isCustom);
+            timeRow.classList.toggle('border-[#E6EAED]', !isCustom);
+
+            const timeIcon = document.getElementById('pos-invoice-time-icon');
+            if (timeIcon) {
+                timeIcon.classList.toggle('text-[#E04F16]', isCustom);
+                timeIcon.classList.toggle('text-[#646B72]', !isCustom);
+            }
+            const timeBadge = document.getElementById('pos-invoice-time-badge');
+            if (timeBadge) {
+                timeBadge.textContent = isCustom ? 'Ghi bù' : 'Hiện tại';
+                timeBadge.className = isCustom
+                    ? 'inline-flex items-center px-1.5 py-0.5 rounded-[4px] bg-[#FE9F43] text-white border border-[#FE9F43] text-[10.5px] font-bold leading-none whitespace-nowrap'
+                    : 'inline-flex items-center px-1.5 py-0.5 rounded-[4px] bg-[#EEFAF1] text-[#0E9384] border border-[#BBF7D0] text-[10.5px] font-bold leading-none whitespace-nowrap';
+            }
+            const resetBtn = document.getElementById('pos-invoice-time-reset-btn');
+            if (resetBtn) resetBtn.classList.toggle('hidden', !isCustom);
+            const timeNote = document.getElementById('pos-invoice-time-note');
+            if (timeNote) {
+                const formatted = isCustom ? formatDateTimeLocalDisplay(curTab.invoiceTime) : '';
+                timeNote.textContent = formatted ? `Hóa đơn sẽ ghi nhận vào ${formatted}.` : '';
+                timeNote.classList.toggle('hidden', !formatted);
+            }
+        }
+    }
+
     const discount = curTab.discount || 0;
     const grandTotal = Math.max(0, subtotal - discount);
 
@@ -5849,6 +5890,56 @@ function buildPosDeliverySalePayload(tab, mappedItems, orderNote) {
 }
 
 // --- CHECKOUT & PRINT BILL ---
+// Định dạng giá trị cho <input type="datetime-local"> theo giờ máy (không dùng UTC).
+function toDateTimeLocalValue(date) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function formatDateTimeLocalDisplay(value) {
+    if (!value) return '';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// Thời gian bán nhập tay: chỉ người có quyền `editTime`; chặn mốc ở tương lai.
+function updatePosInvoiceTime(value) {
+    const tab = state.posTabs[state.activePosTab];
+    if (!tab) return;
+    if (!value) {
+        tab.invoiceTime = '';
+        renderPosScreen();
+        return;
+    }
+    if (!hasPermission('editTime')) {
+        showToast('Bạn không có quyền sửa thời gian chứng từ.', 'error');
+        tab.invoiceTime = '';
+        renderPosScreen();
+        return;
+    }
+    const picked = new Date(value);
+    if (Number.isNaN(picked.getTime())) {
+        showToast('Thời gian bán không hợp lệ.', 'error');
+        return;
+    }
+    if (picked.getTime() > Date.now() + 60000) {
+        showToast('Thời gian bán không được ở tương lai.', 'warning');
+        renderPosScreen();
+        return;
+    }
+    tab.invoiceTime = value;
+    renderPosScreen();
+}
+
+function resetPosInvoiceTime() {
+    const tab = state.posTabs[state.activePosTab];
+    if (!tab) return;
+    tab.invoiceTime = '';
+    renderPosScreen();
+}
+
 async function checkoutPos() {
     const tab = state.posTabs[state.activePosTab];
     if (!tab || !tab.cart.length) {
@@ -5901,10 +5992,13 @@ async function checkoutPos() {
             note: typeof i.note === 'string' ? i.note.trim() : ''
         }));
         const orderNote = tab.note || document.getElementById('pos-order-note')?.value || '';
+        // Chỉ gửi thời gian khi người dùng thực sự chọn (để trống = server dùng giờ lưu).
+        const invoiceTime = hasPermission('editTime') ? tab.invoiceTime || '' : '';
         let invoice;
 
         if (isDelivery) {
             const payload = buildPosDeliverySalePayload(tab, mappedItems, orderNote);
+            if (invoiceTime) payload.time = invoiceTime;
             const res = await KVStore.command('deliverySale', payload);
             invoice = res.invoice;
             const dlv = res.delivery;
@@ -5936,6 +6030,7 @@ async function checkoutPos() {
                 payments: paymentsPayload,
                 cod: false,
                 note: orderNote,
+                time: invoiceTime || undefined,
                 copiedFrom: tab.copiedFrom || ''
             });
             showToast(`Đã lưu hóa đơn ${invoice.code}.`, 'success');
@@ -5950,6 +6045,7 @@ async function checkoutPos() {
         tab.multiPayments = { transfer: 0, cash: 0, card: 0 };
         tab.paymentMethod = isDelivery ? 'transfer' : 'cash';
         tab.note = '';
+        tab.invoiceTime = '';
         tab.delivery = isDelivery ? createDefaultDeliverySpec() : null;
         delete tab.branch;
         delete tab.copiedFrom;
@@ -13633,6 +13729,25 @@ async function askImportCancellation(imp) {
     return { reason: result.value, ...(paid > 0 ? { refundMethod: result.method } : {}) };
 }
 
+// Hóa đơn bán sau phiếu nhập còn giữ sản phẩm của phiếu mà chưa trả lại (khớp kiểm tra ở server).
+function importUnsettledSales(imp) {
+    const codes = new Set((imp.items || []).map((row) => row.code));
+    const branch = imp.branch || FALLBACK_BRANCH;
+    if (typeof imp.createdAt !== 'string') return [];
+    return (KVStore.data.invoices || []).filter((inv) => {
+        if (inv.status === 'cancelled' || (inv.branch || FALLBACK_BRANCH) !== branch) return false;
+        if (typeof inv.createdAt !== 'string' || inv.createdAt <= imp.createdAt) return false;
+        const returned = new Map();
+        for (const ret of KVStore.data.returns || [])
+            if (ret.invoiceCode === inv.code)
+                for (const row of ret.items || [])
+                    returned.set(row.code, (returned.get(row.code) || 0) + (Number(row.qty) || 0));
+        return (inv.items || []).some(
+            (row) => codes.has(row.code) && (Number(row.qty) || 0) > (returned.get(row.code) || 0)
+        );
+    });
+}
+
 async function cancelImport(code) {
     const imp = (KVStore.data.imports || []).find((i) => i.code === code || i.id === code);
     if (!imp) {
@@ -13641,6 +13756,19 @@ async function cancelImport(code) {
     }
     if (imp.status === 'cancelled') {
         showToast('Phiếu nhập này đã được hủy trước đó!', 'error');
+        return;
+    }
+    const unsettled = importUnsettledSales(imp);
+    if (unsettled.length) {
+        const codes = unsettled
+            .slice(0, 5)
+            .map((inv) => inv.code)
+            .join(', ');
+        const more = unsettled.length > 5 ? ` (và ${unsettled.length - 5} hóa đơn khác)` : '';
+        showToast(
+            `Sản phẩm của phiếu nhập đã được bán ở hóa đơn ${codes}${more}. Vui lòng trả hàng hoặc hủy hóa đơn trước khi hủy phiếu nhập.`,
+            'warning'
+        );
         return;
     }
     const result = await askImportCancellation(imp);
@@ -16489,6 +16617,7 @@ async function copyCancelledImport(code) {
 
     clearImportSearchInput();
     renderImportItemsTable();
+    syncImportTimeField();
     document.getElementById('create-import-modal').classList.remove('hidden');
     setImportSaving(false);
     importStatus(
@@ -16573,11 +16702,14 @@ function openCreateImportModal() {
         document.getElementById('import-payment-method').value = 'bank';
         document.getElementById('import-paid-input').value = '0';
         document.getElementById('import-note').value = '';
+        const freshTimeInput = document.getElementById('import-time-input');
+        if (freshTimeInput) freshTimeInput.value = '';
     }
     select.value = branches.includes(importBranch) ? importBranch : '';
     importBranch = select.value;
     clearImportSearchInput();
     renderImportItemsTable();
+    syncImportTimeField();
     document.getElementById('create-import-modal').classList.remove('hidden');
     setImportSaving(false);
     importStatus(
@@ -16594,6 +16726,62 @@ function openCreateImportModal() {
 function handleImportPaymentMethodChange() {
     updateImportPayment();
 }
+// Ô "Thời gian nhập": chỉ người có quyền `editTime` mới thấy. Mặc định để trống (giờ lưu).
+function syncImportTimeField() {
+    const wrap = document.getElementById('import-time-field');
+    const input = document.getElementById('import-time-input');
+    if (!wrap || !input) return;
+    const allowed = hasPermission('editTime');
+    wrap.classList.toggle('hidden', !allowed);
+    if (!allowed) {
+        input.value = '';
+        updateImportTimeVisualState();
+        return;
+    }
+    input.max = toDateTimeLocalValue(new Date());
+    updateImportTimeVisualState();
+}
+
+function updateImportTimeVisualState() {
+    const wrap = document.getElementById('import-time-field');
+    const input = document.getElementById('import-time-input');
+    const badge = document.getElementById('import-time-badge');
+    const resetBtn = document.getElementById('import-time-reset-btn');
+    const hint = document.getElementById('import-time-hint');
+    if (!wrap || !input) return;
+
+    const val = (input.value || '').trim();
+    wrap.classList.remove('is-custom', 'is-invalid');
+    if (!val) {
+        if (badge) badge.textContent = 'Giờ lưu phiếu';
+        if (resetBtn) resetBtn.classList.add('hidden');
+        if (hint) hint.textContent = 'Để trống sẽ lấy giờ thực tế lúc lưu phiếu.';
+        return;
+    }
+    const picked = new Date(val);
+    const invalid = Number.isNaN(picked.getTime()) || picked.getTime() > Date.now() + 60000;
+    if (resetBtn) resetBtn.classList.remove('hidden');
+    if (invalid) {
+        wrap.classList.add('is-invalid');
+        if (badge) badge.textContent = 'Không hợp lệ';
+        if (hint) hint.textContent = 'Thời gian nhập không được ở tương lai.';
+    } else {
+        wrap.classList.add('is-custom');
+        if (badge) badge.textContent = 'Ghi bù';
+        if (hint) hint.textContent = `Phiếu sẽ ghi nhận vào ${formatDateTimeLocalDisplay(val)}.`;
+    }
+}
+
+function handleImportTimeChange() {
+    updateImportTimeVisualState();
+}
+
+function resetImportTime() {
+    const input = document.getElementById('import-time-input');
+    if (input) input.value = '';
+    updateImportTimeVisualState();
+}
+
 function updateImportPayment() {
     const mode = document.getElementById('import-payment-state').value;
     const total = currentImportItems.reduce((sum, i) => sum + i.qty * i.price, 0);
@@ -17245,6 +17433,9 @@ function finishImport(receipt) {
     importRequestId = null;
     importCopiedFrom = '';
     document.getElementById('import-note').value = '';
+    const timeInput = document.getElementById('import-time-input');
+    if (timeInput) timeInput.value = '';
+    updateImportTimeVisualState();
     document.getElementById('create-import-modal').classList.add('hidden');
     refreshCurrentView();
     showToast(`Đã lưu phiếu nhập ${receipt.code}.`, 'success');
@@ -17315,6 +17506,14 @@ async function saveNewImport() {
             'Số tiền trả không hợp lệ.',
             document.getElementById('import-paid-input')
         );
+    // Thời gian nhập nhập tay: chỉ gửi khi có quyền và người dùng đã chọn.
+    const timeInput = document.getElementById('import-time-input');
+    const importTime = hasPermission('editTime') ? (timeInput?.value || '').trim() : '';
+    if (importTime) {
+        const picked = new Date(importTime);
+        if (Number.isNaN(picked.getTime()) || picked.getTime() > Date.now() + 60000)
+            return importStatus('Thời gian nhập không hợp lệ.', timeInput);
+    }
     if (KVStore.pending().length)
         return importStatus('Có giao dịch chưa xác nhận. Đối soát trước khi nhập kho.');
     setImportSaving(true);
@@ -17328,6 +17527,7 @@ async function saveNewImport() {
             paid,
             paymentMethod: document.getElementById('import-payment-method').value,
             note: document.getElementById('import-note').value,
+            time: importTime || undefined,
             copiedFrom: importCopiedFrom
         });
         finishImport(receipt);
@@ -19033,6 +19233,7 @@ const ROLE_PRESETS = {
             dashboard: true,
             pos: true,
             posPrice: true,
+            editTime: true,
             invoices: true,
             shipping: true,
             products: true,
@@ -19053,6 +19254,7 @@ const ROLE_PRESETS = {
             dashboard: true,
             pos: true,
             posPrice: true,
+            editTime: true,
             invoices: true,
             shipping: true,
             products: true,
@@ -19073,6 +19275,7 @@ const ROLE_PRESETS = {
             dashboard: true,
             pos: true,
             posPrice: false,
+            editTime: false,
             invoices: true,
             shipping: true,
             products: false,
@@ -19093,6 +19296,7 @@ const ROLE_PRESETS = {
             dashboard: true,
             pos: false,
             posPrice: false,
+            editTime: false,
             invoices: false,
             shipping: false,
             products: true,
@@ -19659,6 +19863,7 @@ function openStaffFormModal(staffId = null) {
             'dashboard',
             'pos',
             'posPrice',
+            'editTime',
             'invoices',
             'shipping',
             'products',
@@ -19708,6 +19913,7 @@ function onRolePresetChange(role) {
         'dashboard',
         'pos',
         'posPrice',
+        'editTime',
         'invoices',
         'shipping',
         'products',
@@ -19786,6 +19992,7 @@ async function saveStaffSubmit(e) {
         'dashboard',
         'pos',
         'posPrice',
+        'editTime',
         'invoices',
         'shipping',
         'products',
