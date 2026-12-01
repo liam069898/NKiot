@@ -14,14 +14,7 @@ const quantity = (value) => {
     return value;
 };
 const code = (data, prefix) => generateCode(data, prefix);
-const timestamp = () => {
-    const d = new Date();
-    const pad = (n) => String(n).padStart(2, '0');
-    return {
-        time: `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`,
-        createdAt: d.toISOString()
-    };
-};
+const timestamp = () => require('./app-utils').vnTimestamp(new Date());
 const branchOf = (record) => record.branch || FALLBACK_BRANCH;
 function productHasHistory(data, product) {
     const branch = branchOf(product),

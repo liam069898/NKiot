@@ -2491,13 +2491,13 @@ function renderDashboard() {
             const endHour = startHour + 2;
             const sales = periodInvoices.reduce((acc, inv) => {
                 const dt = parseRecordDate(inv.time);
-                return dt && dt.getHours() >= startHour && dt.getHours() < endHour
-                    ? acc + (inv.total || 0)
-                    : acc;
+                const h = dt ? vnDateParts(dt).hour : -1;
+                return h >= startHour && h < endHour ? acc + (inv.total || 0) : acc;
             }, 0);
             const purchase = periodImports.reduce((acc, imp) => {
                 const dt = parseRecordDate(imp.time);
-                return dt && dt.getHours() >= startHour && dt.getHours() < endHour
+                const h = dt ? vnDateParts(dt).hour : -1;
+                return h >= startHour && h < endHour
                     ? acc + (Number(imp.needPay ?? imp.total) || 0)
                     : acc;
             }, 0);
@@ -3184,10 +3184,9 @@ function updatePosLiveClock() {
     const el = document.getElementById('pos-live-clock-text');
     if (!el) return;
     const now = new Date();
-    const hh = String(now.getHours()).padStart(2, '0');
-    const mm = String(now.getMinutes()).padStart(2, '0');
-    const ss = String(now.getSeconds()).padStart(2, '0');
-    el.textContent = `${hh}:${mm}:${ss}`;
+    const p = vnDateParts(now);
+    const pad = (n) => String(n).padStart(2, '0');
+    el.textContent = `${pad(p.hour)}:${pad(p.minute)}:${pad(p.second)}`;
 }
 
 function ensurePosLiveClock() {
@@ -11345,8 +11344,7 @@ function formatDeliveryTime(iso) {
     if (!iso) return '—';
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return String(iso);
-    const pad = (n) => String(n).padStart(2, '0');
-    return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return vnDateTimeString(d);
 }
 
 function setDeliveryStatusFilter(filterKey) {
@@ -20708,8 +20706,7 @@ function formatCatalogExpiryDisplay(iso) {
     if (!iso) return 'Không giới hạn';
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return iso;
-    const pad = (n) => String(n).padStart(2, '0');
-    return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return vnDateTimeString(d);
 }
 
 async function loadPublicCatalogsList(page = catalogPage) {

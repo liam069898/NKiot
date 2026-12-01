@@ -64,10 +64,76 @@ function readMoneyInVietnamese(n) {
     const result = words.join(' ').trim() + ' đồng';
     return result.charAt(0).toUpperCase() + result.slice(1);
 }
-function getCurrentDateTimeString() {
-    const d = new Date();
+// --- FIXED VIETNAM CLOCK ---
+// Toàn bộ giờ hiển thị/lưu trữ dùng múi giờ Việt Nam cố định, không phụ thuộc
+// cấu hình múi giờ của thiết bị hay của server.
+const VIETNAM_TZ = 'Asia/Ho_Chi_Minh';
+const VIETNAM_OFFSET_MS = 7 * 60 * 60 * 1000;
+const _vnFormatter = new Intl.DateTimeFormat('en-GB', {
+    timeZone: VIETNAM_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23'
+});
+
+function vnDateParts(date) {
+    const d = date instanceof Date ? date : new Date(date);
+    if (Number.isNaN(d.getTime())) return null;
+    const out = {};
+    for (const p of _vnFormatter.formatToParts(d)) out[p.type] = p.value;
+    return {
+        year: Number(out.year),
+        month: Number(out.month),
+        day: Number(out.day),
+        hour: Number(out.hour),
+        minute: Number(out.minute),
+        second: Number(out.second)
+    };
+}
+
+// Chuỗi giờ chuẩn của toàn hệ thống: DD/MM/YYYY HH:mm (giờ Việt Nam).
+function vnDateTimeString(date) {
+    const p = vnDateParts(date);
+    if (!p) return '';
     const pad = (n) => String(n).padStart(2, '0');
-    return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return `${pad(p.day)}/${pad(p.month)}/${p.year} ${pad(p.hour)}:${pad(p.minute)}`;
+}
+
+// Khóa ngày dạng YYYY-MM-DD để so sánh theo lịch Việt Nam.
+function vnDayKey(date) {
+    const p = vnDateParts(date);
+    if (!p) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+}
+
+// Dựng mốc thời gian từ giờ tường (giờ Việt Nam) đã lưu trong bản ghi.
+function vnParsedDate(year, month, day, hour, minute) {
+    return new Date(Date.UTC(year, month, day, hour, minute) - VIETNAM_OFFSET_MS);
+}
+
+// Mốc 00:00 giờ Việt Nam của ngày chứa `date`.
+function vnTodayStart(date) {
+    const p = vnDateParts(date || new Date());
+    return Date.UTC(p.year, p.month - 1, p.day) - VIETNAM_OFFSET_MS;
+}
+
+function nextVnMidnight(ms) {
+    return new Date(vnTodayStart(new Date(ms + VIETNAM_OFFSET_MS + 24 * 60 * 60 * 1000))).getTime();
+}
+
+// Dấu thời gian dùng chung cho mọi bản ghi (hóa đơn, nhập hàng, sổ quỹ...).
+function vnTimestamp(date) {
+    const d = date instanceof Date ? date : new Date();
+    return { time: vnDateTimeString(d), createdAt: d.toISOString() };
+}
+
+function getCurrentDateTimeString() {
+    return vnDateTimeString(new Date());
 }
 
 function parseRecordDate(str) {
@@ -86,7 +152,7 @@ function parseRecordDate(str) {
             hours = parseInt(timeSegments[0], 10) || 0;
             minutes = parseInt(timeSegments[1], 10) || 0;
         }
-        return new Date(year, month, day, hours, minutes);
+        return vnParsedDate(year, month, day, hours, minutes);
     }
     const d = new Date(str);
     return isNaN(d.getTime()) ? null : d;
@@ -98,39 +164,34 @@ function matchesDateFilter(recordTimeStr, filterMode, customFromStr, customToStr
     if (!d) return true;
 
     const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
-    const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const todayStartMs = vnTodayStart(now);
+    const todayEndMs = todayStartMs + DAY_MS - 1;
+    const nowParts = vnDateParts(now);
+    const recordKey = vnDayKey(d);
+    const recordYear = vnDateParts(d).year;
+    const recordMonth = vnDateParts(d).month;
 
     if (filterMode === 'today') {
-        return d >= todayStart && d <= todayEnd;
+        return d.getTime() >= todayStartMs && d.getTime() <= todayEndMs;
     } else if (filterMode === 'yesterday') {
-        const yestStart = new Date(todayStart);
-        yestStart.setDate(yestStart.getDate() - 1);
-        const yestEnd = new Date(todayEnd);
-        yestEnd.setDate(yestEnd.getDate() - 1);
-        return d >= yestStart && d <= yestEnd;
+        return d.getTime() >= todayStartMs - DAY_MS && d.getTime() <= todayStartMs - 1;
     } else if (filterMode === '7days') {
-        const past7 = new Date(todayStart);
-        past7.setDate(past7.getDate() - 6);
-        return d >= past7 && d <= todayEnd;
+        return d.getTime() >= todayStartMs - 6 * DAY_MS && d.getTime() <= todayEndMs;
     } else if (filterMode === '30days') {
-        const past30 = new Date(todayStart);
-        past30.setDate(past30.getDate() - 29);
-        return d >= past30 && d <= todayEnd;
+        return d.getTime() >= todayStartMs - 29 * DAY_MS && d.getTime() <= todayEndMs;
     } else if (filterMode === 'this_month') {
-        return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+        return recordYear === nowParts.year && recordMonth === nowParts.month;
     } else if (filterMode === 'last_month') {
-        const lastMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-        return (
-            d.getFullYear() === lastMonthDate.getFullYear() &&
-            d.getMonth() === lastMonthDate.getMonth()
-        );
+        const lastYear = nowParts.month === 1 ? nowParts.year - 1 : nowParts.year;
+        const lastMonth = nowParts.month === 1 ? 12 : nowParts.month - 1;
+        return recordYear === lastYear && recordMonth === lastMonth;
     } else if (filterMode === 'this_quarter') {
-        const currentQuarter = Math.floor(now.getMonth() / 3);
-        const recordQuarter = Math.floor(d.getMonth() / 3);
-        return d.getFullYear() === now.getFullYear() && recordQuarter === currentQuarter;
+        const currentQuarter = Math.floor((nowParts.month - 1) / 3);
+        const recordQuarter = Math.floor((recordMonth - 1) / 3);
+        return recordYear === nowParts.year && recordQuarter === currentQuarter;
     } else if (filterMode === 'this_year') {
-        return d.getFullYear() === now.getFullYear();
+        return recordYear === nowParts.year;
     } else if (filterMode === 'custom') {
         const fromStr =
             customFromStr ||
@@ -145,11 +206,11 @@ function matchesDateFilter(recordTimeStr, filterMode, customFromStr, customToStr
                 : '') ||
             '';
         if (fromStr) {
-            const fromDate = new Date(fromStr + 'T00:00:00');
+            const fromDate = new Date(fromStr + 'T00:00:00+07:00');
             if (!isNaN(fromDate.getTime()) && d < fromDate) return false;
         }
         if (toStr) {
-            const toDate = new Date(toStr + 'T23:59:59.999');
+            const toDate = new Date(toStr + 'T23:59:59.999+07:00');
             if (!isNaN(toDate.getTime()) && d > toDate) return false;
         }
         return true;
@@ -399,6 +460,14 @@ if (typeof module !== 'undefined') {
         matchesDateFilter,
         normalizePaymentMethod,
         getPaymentMethodLabel,
-        foldText
+        foldText,
+        VIETNAM_TZ,
+        vnDateParts,
+        vnDateTimeString,
+        vnDayKey,
+        vnParsedDate,
+        vnTodayStart,
+        vnTimestamp,
+        getCurrentDateTimeString
     };
 }
