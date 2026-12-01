@@ -1532,6 +1532,58 @@ test('Import cancellation updates UI, hides cancel button, shows status banner a
     }
 });
 
+test('Import cancellation asks to return sold goods first, then allows cancel after full return', async () => {
+    const dom = browser(),
+        w = dom.window;
+    try {
+        w.eval(`
+            window.commanded = null;
+            KVStore.command = async (cmd, payload) => {
+                window.commanded = { cmd, payload };
+                return { result: null };
+            };
+            KVStore.data.imports = [{
+                id: 'PN900001', code: 'PN900001', time: '01/01/2026 08:00',
+                createdAt: '2026-01-01T08:00:00.000Z', nccCode: 'S', nccName: 'NCC',
+                items: [{ code: 'SPX', name: 'Máy X', qty: 2, price: 100, total: 200 }],
+                needPay: 200, paid: 0, status: 'imported', branch: FALLBACK_BRANCH
+            }];
+            KVStore.data.invoices = [{
+                id: 'HD900001', code: 'HD900001', createdAt: '2026-01-02T08:00:00.000Z',
+                items: [{ code: 'SPX', name: 'Máy X', qty: 2, price: 150 }],
+                total: 300, paid: 300, status: 'completed', branch: FALLBACK_BRANCH
+            }];
+            KVStore.data.returns = [{
+                id: 'TH900001', code: 'TH900001', invoiceCode: 'HD900001',
+                createdAt: '2026-01-03T08:00:00.000Z', items: [{ code: 'SPX', qty: 1 }],
+                branch: FALLBACK_BRANCH
+            }];
+        `);
+        // 1. Còn 1 máy chưa trả: chặn, không mở hộp thoại, không gửi lệnh.
+        await w.cancelImport('PN900001');
+        assert.equal(w.eval('window.commanded'), null);
+        assert.ok(w.document.getElementById('action-dialog').classList.contains('hidden'));
+        const toast = w.document.getElementById('kv-toast-msg').textContent;
+        assert.match(toast, /HD900001/);
+        assert.match(toast, /Vui lòng trả hàng hoặc hủy hóa đơn trước khi hủy phiếu nhập/);
+
+        // 2. Trả hết: mở hộp thoại hủy và gửi lệnh cancel_import.
+        w.eval(`KVStore.data.returns.push({
+            id: 'TH900002', code: 'TH900002', invoiceCode: 'HD900001',
+            createdAt: '2026-01-04T08:00:00.000Z', items: [{ code: 'SPX', qty: 1 }],
+            branch: FALLBACK_BRANCH
+        });`);
+        const pending = w.cancelImport('PN900001');
+        assert.ok(!w.document.getElementById('action-dialog').classList.contains('hidden'));
+        w.document.getElementById('action-dialog-form').requestSubmit();
+        await pending;
+        assert.equal(w.eval('window.commanded.cmd'), 'cancel_import');
+        assert.equal(w.eval('window.commanded.payload.importId'), 'PN900001');
+    } finally {
+        dom.window.close();
+    }
+});
+
 test('import list shows the current supplier name and phone after a supplier edit', () => {
     const dom = browser(),
         w = dom.window;
@@ -1652,6 +1704,174 @@ test('copy cancelled import and cancelled invoice prefill new receipt/POS cart',
         assert.equal(tab.note, 'Ghi chú bán cũ');
         assert.equal(tab.customerGiven, 0);
         assert.equal(tab.copiedFrom, 'HD_DUP');
+    } finally {
+        dom.window.close();
+    }
+});
+
+test('POS manual invoice time is visible only with editTime and is sent with the sale', async () => {
+    const dom = browser(),
+        w = dom.window;
+    try {
+        w.eval(`
+            window.commanded = null;
+            KVStore.command = async (cmd, payload) => {
+                window.commanded = { cmd, payload };
+                return {
+                    id: 'HD8888', code: 'HD8888', time: '20/11/2026 09:30',
+                    items: payload.items, total: 100000, paid: 100000,
+                    returnedTotal: 0, payments: [{ method: 'cash', amount: 100000 }],
+                    paymentMethod: 'cash', branch: getCurrentBranch()
+                };
+            };
+            state.currentView = 'pos';
+            state.posMode = 'counter';
+            const t = state.posTabs[state.activePosTab];
+            t.cart = [{ code: 'SP001', name: 'Garmin', qty: 1, price: 100000, listPrice: 100000, hasImei: false }];
+            t.customerGiven = 100000;
+        `);
+
+        // 1. Không có quyền editTime: ô thời gian bị ẩn (dùng tài khoản không phải admin).
+        w.eval(`
+            KVStore.user.role = 'staff';
+            KVStore.user.permissions = { pos: true, invoices: true, customers: true };
+        `);
+        w.renderPosScreen();
+        const row = w.document.getElementById('pos-invoice-time-row');
+        assert.ok(row.classList.contains('hidden'), 'Ô thời gian phải ẩn khi thiếu quyền');
+
+        // 2. Có quyền: ô hiện, chọn giờ và gửi kèm khi thanh toán.
+        w.eval('KVStore.user.permissions.editTime = true;');
+        w.renderPosScreen();
+        assert.ok(!row.classList.contains('hidden'), 'Ô thời gian phải hiện khi có quyền');
+        w.updatePosInvoiceTime('2026-11-20T09:30');
+        assert.equal(w.eval('state.posTabs[state.activePosTab].invoiceTime'), '2026-11-20T09:30');
+        await w.checkoutPos();
+        const commanded = w.eval('window.commanded');
+        assert.equal(commanded.cmd, 'sale');
+        assert.equal(commanded.payload.time, '2026-11-20T09:30');
+        // Sau khi bán, thời gian được reset để hóa đơn kế tiếp dùng giờ hiện tại.
+        assert.equal(w.eval('state.posTabs[state.activePosTab].invoiceTime'), '');
+    } finally {
+        dom.window.close();
+    }
+});
+
+test('POS rejects a future invoice time and allows resetting to now', () => {
+    const dom = browser(),
+        w = dom.window;
+    try {
+        w.eval(`
+            KVStore.user.permissions.editTime = true;
+            state.currentView = 'pos';
+            state.posMode = 'counter';
+            const t = state.posTabs[state.activePosTab];
+            t.cart = [{ code: 'SP001', name: 'Garmin', qty: 1, price: 100000, listPrice: 100000, hasImei: false }];
+        `);
+        w.renderPosScreen();
+        const later = new Date(Date.now() + 5 * 60 * 60 * 1000);
+        w.updatePosInvoiceTime(w.toDateTimeLocalValue(later));
+        assert.equal(w.eval('state.posTabs[state.activePosTab].invoiceTime'), undefined);
+        assert.match(
+            w.document.getElementById('kv-toast-msg').textContent,
+            /không được ở tương lai/
+        );
+
+        w.updatePosInvoiceTime('2026-11-20T09:30');
+        assert.equal(w.eval('state.posTabs[state.activePosTab].invoiceTime'), '2026-11-20T09:30');
+        assert.equal(w.document.getElementById('pos-invoice-time-badge').textContent, 'Ghi bù');
+        assert.equal(
+            w.document.getElementById('pos-invoice-time-reset-btn').classList.contains('hidden'),
+            false
+        );
+        assert.ok(
+            w.document
+                .getElementById('pos-invoice-time-note')
+                .textContent.includes('20/11/2026 09:30')
+        );
+        assert.equal(w.document.getElementById('pos-invoice-time-badge').textContent, 'Ghi bù');
+        assert.equal(
+            w.document.getElementById('pos-invoice-time-reset-btn').classList.contains('hidden'),
+            false
+        );
+        assert.ok(
+            w.document
+                .getElementById('pos-invoice-time-note')
+                .textContent.includes('20/11/2026 09:30')
+        );
+        w.resetPosInvoiceTime();
+        assert.equal(w.eval('state.posTabs[state.activePosTab].invoiceTime'), '');
+        assert.equal(w.document.getElementById('pos-invoice-time-badge').textContent, 'Hiện tại');
+        assert.equal(
+            w.document.getElementById('pos-invoice-time-reset-btn').classList.contains('hidden'),
+            true
+        );
+    } finally {
+        dom.window.close();
+    }
+});
+
+test('Create import modal sends the manual import time only when allowed and picked', async () => {
+    const dom = browser(),
+        w = dom.window;
+    try {
+        w.eval(`
+            window.commanded = null;
+            KVStore.command = async (cmd, payload) => {
+                window.commanded = { cmd, payload };
+                return { code: 'PN-TIME-001', ...payload };
+            };
+            KVStore.user.permissions.editTime = false;
+            KVStore.user.role = 'staff';
+            KVStore.user.permissions = { imports: true, products: true, suppliers: true };
+        `);
+        w.openCreateImportModal();
+        const wrap = w.document.getElementById('import-time-field');
+        assert.ok(wrap.classList.contains('hidden'), 'Ô thời gian nhập phải ẩn khi thiếu quyền');
+
+        w.eval('KVStore.user.permissions.editTime = true;');
+        w.openCreateImportModal();
+        assert.ok(!wrap.classList.contains('hidden'), 'Ô thời gian nhập phải hiện khi có quyền');
+
+        // Chọn hàng + NCC rồi lưu kèm thời gian nhập tay.
+        w.selectImportProduct('SP002');
+        w.document.getElementById('import-ncc-select').selectedIndex = 1;
+        w.document.getElementById('import-time-input').value = '2026-11-19T14:05';
+        w.handleImportTimeChange();
+        assert.ok(wrap.classList.contains('is-custom'));
+        assert.equal(w.document.getElementById('import-time-badge').textContent, 'Ghi bù');
+        assert.equal(
+            w.document.getElementById('import-time-reset-btn').classList.contains('hidden'),
+            false
+        );
+        assert.ok(
+            w.document.getElementById('import-time-hint').textContent.includes('19/11/2026 14:05')
+        );
+        await w.saveNewImport();
+        const commanded = w.eval('window.commanded');
+        assert.equal(commanded.cmd, 'import');
+        assert.equal(commanded.payload.time, '2026-11-19T14:05');
+
+        // Thời gian chọn ở tương lai bị chặn ngay trên form và hiện cảnh báo inline.
+        w.openCreateImportModal();
+        w.selectImportProduct('SP002');
+        w.document.getElementById('import-ncc-select').selectedIndex = 1;
+        const later = new Date(Date.now() + 5 * 60 * 60 * 1000);
+        w.document.getElementById('import-time-input').value = w.toDateTimeLocalValue(later);
+        w.handleImportTimeChange();
+        assert.ok(wrap.classList.contains('is-invalid'));
+        assert.equal(w.document.getElementById('import-time-badge').textContent, 'Không hợp lệ');
+        w.eval('window.commanded = null;');
+        await w.saveNewImport();
+        assert.equal(w.eval('window.commanded'), null, 'Không được gửi lệnh khi thời gian sai');
+        assert.match(
+            w.document.getElementById('import-form-status').textContent,
+            /Thời gian nhập không hợp lệ/
+        );
+        w.resetImportTime();
+        assert.equal(w.document.getElementById('import-time-input').value, '');
+        assert.equal(wrap.classList.contains('is-invalid'), false);
+        assert.equal(w.document.getElementById('import-time-badge').textContent, 'Giờ lưu phiếu');
     } finally {
         dom.window.close();
     }
@@ -5057,15 +5277,17 @@ test('UX/UI v1.20 regression: Exchange modals (E1–E8) and P&L report polish (P
 
         // P1: P&L loss row uses rose background (not green) and consistent chart legend
         w.eval(`
+            const todayNow = new Date();
+            const todayDMY = String(todayNow.getDate()).padStart(2, '0') + '/' + String(todayNow.getMonth() + 1).padStart(2, '0') + '/' + todayNow.getFullYear();
             KVStore.data.settings.branch = 'Kalo HCM';
             KVStore.data.invoices = [{
                 id: 'HD_LOSS', code: 'HD_LOSS', branch: 'Kalo HCM', status: 'completed',
-                time: '26/11/2026 09:00', total: 100000, paid: 100000,
+                time: todayDMY + ' 09:00', total: 100000, paid: 100000,
                 items: [{ code: 'SP_B', name: 'Quần', qty: 1, price: 100000, costPrice: 80000, netTotal: 100000 }]
             }];
             KVStore.data.cashbook = [{
                 id: 'PC1', code: 'PC1', type: 'chi', category: 'Chi phí mặt bằng',
-                amount: 500000, branch: 'Kalo HCM', time: '26/11/2026 09:30'
+                amount: 500000, branch: 'Kalo HCM', time: todayDMY + ' 09:30'
             }];
             switchReportTab('pnl');
         `);

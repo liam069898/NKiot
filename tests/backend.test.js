@@ -500,8 +500,11 @@ test('cancel_import refuses imports whose stock, cost or supplier balance change
     sell();
     assert.throws(
         () => command('cancel_import', { importId: sold.id }),
-        /Đã có chứng từ phát sinh sau phiếu nhập|Tồn kho hoặc giá vốn đã thay đổi/
+        /Vui lòng trả hàng hoặc hủy hóa đơn trước khi hủy phiếu nhập/
     );
+    const pendingSale = db.getAllData().invoices[0];
+    command('cancel', { invoiceId: pendingSale.id });
+    command('cancel_import', { importId: sold.id, reason: 'Nhập nhầm' });
 
     const paidDebt = importOne('bank');
     const data = db.getAllData();
@@ -531,6 +534,147 @@ test('cancel_import refuses imports whose stock, cost or supplier balance change
         'Chuyển khoản'
     );
 });
+test('cancel_import requires sold goods to be returned first, then allows cancellation', () => {
+    const imp = command('import', {
+        branch: 'A',
+        supplierCode: 'S',
+        items: [{ code: 'SP', qty: 2, price: 80000, hasImei: true, imeis: ['N1', 'N2'] }],
+        paid: 50000,
+        paymentMethod: 'cash'
+    }).result;
+    const inv = sell({ items: [{ code: 'SP', qty: 2, imeis: ['N1', 'N2'] }], given: 200000 });
+
+    // 1. Hàng đã bán: chặn và chỉ rõ hóa đơn cần trả.
+    assert.throws(
+        () => command('cancel_import', { importId: imp.id }),
+        (e) =>
+            e.status === 409 &&
+            e.message.includes(inv.code) &&
+            /Vui lòng trả hàng hoặc hủy hóa đơn trước khi hủy phiếu nhập/.test(e.message)
+    );
+
+    // 2. Trả một phần: vẫn chặn vì còn hàng chưa trả.
+    command('return', { invoiceId: inv.id, items: [{ code: 'SP', qty: 1, imeis: ['N1'] }] });
+    assert.throws(
+        () => command('cancel_import', { importId: imp.id }),
+        /Vui lòng trả hàng hoặc hủy hóa đơn trước khi hủy phiếu nhập/
+    );
+
+    // 3. Trả hết: hủy phiếu nhập được, tồn/IMEI/giá vốn/công nợ về như trước khi nhập.
+    command('return', { invoiceId: inv.id, items: [{ code: 'SP', qty: 1, imeis: ['N2'] }] });
+    command('cancel_import', { importId: imp.id, reason: 'Nhập nhầm' });
+    const after = db.getAllData();
+    const p = after.products.find((x) => x.code === 'SP' && x.branch === 'A');
+    assert.equal(p.stock, 3);
+    assert.equal(p.costPrice, 50000);
+    assert.deepEqual([...p.imeis].sort(), ['I1', 'I2', 'I3']);
+    assert.equal(after.suppliers[0].debt, 0);
+    assert.equal(after.suppliers[0].totalBought, 0);
+    assert.equal(after.imports.find((i) => i.id === imp.id).status, 'cancelled');
+    assert.equal(after.cashbook.find((c) => c.importId === imp.id).amount, 50000);
+});
+test('cancel_import still blocks returns of invoices older than the import', () => {
+    const old = sell({ items: [{ code: 'SP', qty: 1, imeis: ['I1'] }] });
+    const imp = command('import', {
+        branch: 'A',
+        supplierCode: 'S',
+        items: [{ code: 'SP', qty: 1, price: 80000, hasImei: true, imeis: ['N9'] }],
+        paid: 0,
+        paymentMethod: 'cash'
+    }).result;
+    command('return', { invoiceId: old.id, items: [{ code: 'SP', qty: 1, imeis: ['I1'] }] });
+    assert.throws(
+        () => command('cancel_import', { importId: imp.id }),
+        /Đã có chứng từ phát sinh sau phiếu nhập/
+    );
+});
+test('sale and import accept a manual document time that also stamps the cash voucher', () => {
+    const at = '2026-11-20T09:30';
+    const inv = sell({ time: at });
+    assert.equal(inv.time, '20/11/2026 09:30');
+    assert.equal(inv.createdAt, new Date(2026, 10, 20, 9, 30).toISOString());
+    assert.equal(inv.payments[0].time, '20/11/2026 09:30');
+    const saleVoucher = db.getAllData().cashbook.find((c) => c.invoiceId === inv.id);
+    assert.equal(saleVoucher.time, '20/11/2026 09:30');
+    assert.equal(saleVoucher.createdAt, inv.createdAt);
+
+    const imp = command('import', {
+        branch: 'A',
+        supplierCode: 'S',
+        items: [{ code: 'SP', qty: 1, price: 50000, hasImei: true, imeis: ['N-TIME'] }],
+        paid: 50000,
+        paymentMethod: 'cash',
+        time: at
+    }).result;
+    assert.equal(imp.time, '20/11/2026 09:30');
+    assert.equal(imp.createdAt, new Date(2026, 10, 20, 9, 30).toISOString());
+    const importVoucher = db.getAllData().cashbook.find((c) => c.note === `Nhập hàng ${imp.code}`);
+    assert.equal(importVoucher.time, '20/11/2026 09:30');
+    assert.equal(importVoucher.createdAt, imp.createdAt);
+
+    // Không truyền thời gian thì giữ hành vi cũ: dùng giờ lưu.
+    const auto = sell();
+    assert.notEqual(auto.time, '20/11/2026 09:30');
+});
+
+test('manual document time needs the editTime permission and cannot be in the future', () => {
+    const staff = {
+        ...admin,
+        id: 'CASHIER2',
+        code: 'CASHIER2',
+        username: 'cashier2',
+        role: 'cashier',
+        branch: 'A',
+        branches: ['A'],
+        permissions: { pos: true, invoices: true }
+    };
+    const data = db.getAllData();
+    data.users.push(staff);
+    db.saveAllData(data);
+    admin = db.getAllData().users[0];
+    const payload = {
+        branch: 'A',
+        items: [{ code: 'SP', qty: 1 }],
+        discount: 0,
+        given: 100000,
+        paymentMethod: 'cash',
+        time: '2026-11-20T09:30'
+    };
+    assert.throws(() => command('sale', payload, app.revision(), crypto.randomUUID(), staff), {
+        status: 403
+    });
+    assert.equal(db.getAllData().invoices.length, 0);
+
+    // Thiếu quyền nhưng vẫn gửi giờ qua đường nhập hàng cũng bị chặn.
+    assert.throws(
+        () =>
+            command(
+                'import',
+                {
+                    branch: 'A',
+                    supplierCode: 'S',
+                    items: [{ code: 'SP', qty: 1, price: 50000, hasImei: true, imeis: ['N-PERM'] }],
+                    paid: 0,
+                    paymentMethod: 'cash',
+                    time: '2026-11-20T09:30'
+                },
+                app.revision(),
+                crypto.randomUUID(),
+                staff
+            ),
+        { status: 403 }
+    );
+
+    const future = new Date(Date.now() + 3 * 60 * 60 * 1000);
+    const pad = (n) => String(n).padStart(2, '0');
+    const futureValue = `${future.getFullYear()}-${pad(future.getMonth() + 1)}-${pad(future.getDate())}T${pad(future.getHours())}:${pad(future.getMinutes())}`;
+    assert.throws(() => sell({ time: futureValue }), /không được ở tương lai/);
+    assert.throws(() => sell({ time: '2026-11-20' }), /không hợp lệ/);
+    assert.throws(() => sell({ time: '2026-02-31T10:00' }), /không tồn tại/);
+    assert.throws(() => sell({ time: '1999-01-01T00:00' }), /quá cũ/);
+    assert.equal(db.getAllData().invoices.length, 0);
+});
+
 test('generic edit cannot forge financial records or bypass table permissions', () => {
     const data = app.project(db.getAllData(), admin);
     data.invoices = [{ id: 'bad', items: 'not-json' }];

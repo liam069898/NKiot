@@ -14,7 +14,38 @@ const quantity = (value) => {
     return value;
 };
 const code = (data, prefix) => generateCode(data, prefix);
-const timestamp = () => require('./app-utils').vnTimestamp(new Date());
+// Vietnam-clock implementation from the production patch is retained, while
+// v1.22.0's authorized back-dating feature is applied to that same clock.
+const { vnTimestamp, vnParsedDate, vnDateParts, vnDateTimeString } = require('./app-utils');
+const timestamp = () => vnTimestamp(new Date());
+// Thời gian chứng từ (bán hàng, nhập hàng): mặc định là lúc lưu. Người có quyền `editTime`
+// được nhập tay để ghi bù chứng từ của ca trước/hôm trước; không cho phép tương lai để
+// tránh lệch báo cáo và đối soát quỹ.
+const DOCUMENT_TIME_SKEW_MS = 60000;
+function documentTime(input, user) {
+    if (input?.time === undefined || input?.time === null || input?.time === '') return timestamp();
+    requirePermission(user, 'editTime');
+    const raw = typeof input.time === 'string' ? input.time.trim() : '';
+    // Nhận cả giá trị của <input type="datetime-local"> và định dạng hiển thị DD/MM/YYYY HH:mm.
+    const match =
+        /^(\d{4})-(\d{1,2})-(\d{1,2})[T ](\d{1,2}):(\d{2})$/.exec(raw) ||
+        /^(\d{1,2})\/(\d{1,2})\/(\d{4}) (\d{1,2}):(\d{2})$/.exec(raw);
+    const legacy = Boolean(match && raw.includes('/'));
+    if (!match) fail('Thời gian chứng từ không hợp lệ. Dùng định dạng YYYY-MM-DDTHH:mm.');
+    const year = Number(match[legacy ? 3 : 1]),
+        month = Number(match[2]),
+        day = Number(match[legacy ? 1 : 3]),
+        hours = Number(match[4]),
+        minutes = Number(match[5]);
+    const date = vnParsedDate(year, month - 1, day, hours, minutes);
+    const parts = vnDateParts(date);
+    if (!parts || parts.year !== year || parts.month !== month || parts.day !== day || parts.hour !== hours || parts.minute !== minutes)
+        fail('Thời gian chứng từ không tồn tại.');
+    if (year < 2000) fail('Thời gian chứng từ quá cũ.');
+    if (date.getTime() > Date.now() + DOCUMENT_TIME_SKEW_MS)
+        fail('Thời gian chứng từ không được ở tương lai.');
+    return { time: vnDateTimeString(date), createdAt: date.toISOString() };
+}
 const branchOf = (record) => record.branch || FALLBACK_BRANCH;
 function productHasHistory(data, product) {
     const branch = branchOf(product),
@@ -97,7 +128,8 @@ function voucher(
         note,
         allocations,
         importId,
-        importCode
+        importCode,
+        time
     }
 ) {
     if (!value) return;
@@ -106,7 +138,7 @@ function voucher(
     data.cashbook.unshift({
         id,
         code: id,
-        ...timestamp(),
+        ...(time || timestamp()),
         type,
         category,
         amount: value,
@@ -233,6 +265,8 @@ function sale(data, user, input, options = {}) {
     const cust = input.customerId ? data.customers.find((c) => c.id === input.customerId) : null;
     if (input.customerId && !cust) fail('Khách hàng không tồn tại.');
     const retail = !cust || cust.code === RETAIL_CUSTOMER_CODE;
+    // Một mốc thời gian cho cả hóa đơn và các khoản thanh toán để đối soát quỹ khớp ngày.
+    const docTime = documentTime(input, user);
 
     let finalPayments = [];
     let paid = 0;
@@ -261,7 +295,7 @@ function sale(data, user, input, options = {}) {
                     finalPayments.push({
                         amount: alloc,
                         method: p.method,
-                        ...timestamp()
+                        ...docTime
                     });
                     remainingPaid -= alloc;
                 }
@@ -271,7 +305,7 @@ function sale(data, user, input, options = {}) {
                 {
                     amount: 0,
                     method: rawPayments[0]?.method || 'cash',
-                    ...timestamp()
+                    ...docTime
                 }
             ];
         }
@@ -283,7 +317,7 @@ function sale(data, user, input, options = {}) {
             {
                 amount: paid,
                 method,
-                ...timestamp()
+                ...docTime
             }
         ];
     }
@@ -303,7 +337,7 @@ function sale(data, user, input, options = {}) {
     const invoice = {
         id,
         code: id,
-        ...timestamp(),
+        ...docTime,
         bookingVersion: 2,
         payments: finalPayments,
         customerId: retail ? null : cust.id,
@@ -344,6 +378,7 @@ function sale(data, user, input, options = {}) {
                     branch: br,
                     invoiceId: id,
                     customerId: invoice.customerId,
+                    time: docTime,
                     note: `Thu tiền bán hàng (${methodLabel(p.method).toLowerCase()}) hóa đơn ${id}`
                 });
             }
@@ -358,6 +393,7 @@ function sale(data, user, input, options = {}) {
             branch: br,
             invoiceId: id,
             customerId: invoice.customerId,
+            time: docTime,
             note: `Thu tiền bán hàng hóa đơn ${id}`
         });
     }
@@ -636,10 +672,12 @@ function importGoods(data, user, input, options = {}) {
                   ? 'cash'
                   : input.paymentMethod
         );
+    // Phiếu nhập và phiếu chi cùng một mốc thời gian để sổ quỹ khớp ngày nhập.
+    const docTime = documentTime(input, user);
     const record = {
         id,
         code: id,
-        ...timestamp(),
+        ...docTime,
         nccCode: supplier.code,
         nccName: supplier.name,
         supplierId: supplier.id,
@@ -665,9 +703,25 @@ function importGoods(data, user, input, options = {}) {
         method,
         branch: br,
         supplierId: supplier.id,
+        time: docTime,
         note: `Nhập hàng ${id}`
     });
     return record;
+}
+// Hóa đơn (trong danh sách) còn giữ sản phẩm thuộc `codes` chưa được trả lại.
+// Hóa đơn đã hủy coi như đã trả hết vì hủy hóa đơn hoàn toàn bộ phần còn lại.
+function unsettledImportSales(data, invoices, codes) {
+    return invoices.filter((inv) => {
+        if (inv.status === 'cancelled') return false;
+        const returned = new Map();
+        for (const ret of data.returns || [])
+            if (ret.invoiceCode === inv.code)
+                for (const row of ret.items || [])
+                    returned.set(row.code, (returned.get(row.code) || 0) + (Number(row.qty) || 0));
+        return (inv.items || []).some(
+            (row) => codes.has(row.code) && (Number(row.qty) || 0) > (returned.get(row.code) || 0)
+        );
+    });
 }
 function cancelImport(data, user, input) {
     requirePermission(user, 'imports');
@@ -684,9 +738,35 @@ function cancelImport(data, user, input) {
         typeof doc.createdAt === 'string' &&
         doc.createdAt > imp.createdAt &&
         (doc.items || []).some((row) => importedCodes.has(row.code));
+    // Hàng đã bán phải được trả (hoặc hủy hóa đơn) trước; khi hóa đơn đã trả hết thì
+    // cặp bán/trả đã triệt tiêu nên không còn chặn hủy phiếu nhập.
+    const laterInvoices = (data.invoices || []).filter(
+        (inv) => branchOf(inv) === br && touchesImport(inv)
+    );
+    const unsettled = unsettledImportSales(data, laterInvoices, importedCodes);
+    if (unsettled.length) {
+        const codes = unsettled
+            .slice(0, 5)
+            .map((inv) => inv.code)
+            .join(', ');
+        const more = unsettled.length > 5 ? ` (và ${unsettled.length - 5} hóa đơn khác)` : '';
+        fail(
+            `Sản phẩm của phiếu nhập đã được bán ở hóa đơn ${codes}${more}. Vui lòng trả hàng hoặc hủy hóa đơn trước khi hủy phiếu nhập.`,
+            409
+        );
+    }
+    const laterInvoiceCodes = new Set(laterInvoices.map((inv) => inv.code));
     if (
-        ['invoices', 'imports', 'returns', 'stocktakes'].some((table) =>
+        ['imports', 'stocktakes'].some((table) =>
             (data[table] || []).some((doc) => branchOf(doc) === br && touchesImport(doc))
+        ) ||
+        // Phiếu trả của hóa đơn bán sau phiếu nhập là chứng từ đảo hợp lệ; phiếu trả của
+        // hóa đơn cũ hơn phiếu nhập làm thay đổi tồn/giá vốn nên vẫn phải đối soát.
+        (data.returns || []).some(
+            (doc) =>
+                branchOf(doc) === br &&
+                touchesImport(doc) &&
+                !laterInvoiceCodes.has(doc.invoiceCode)
         ) ||
         (data.transfers || []).some(
             (doc) => (doc.fromBranch === br || doc.toBranch === br) && touchesImport(doc)
@@ -935,7 +1015,7 @@ function importReturn(data, user, input, options = {}) {
         id,
         code: id,
         importCode: imp.code,
-        ...timestamp(),
+        ...(options.time || timestamp()),
         nccCode: imp.nccCode || supplier?.code || '',
         nccName: imp.nccName || supplier?.name || '',
         supplierId: supplier?.id || imp.supplierId || null,
@@ -965,6 +1045,7 @@ function importReturn(data, user, input, options = {}) {
             supplierId: supplier ? supplier.id : null,
             importId: imp.id,
             importCode: imp.code,
+            time: options.time,
             note: `Nhà cung cấp hoàn tiền trả hàng nhập ${imp.code} (${id})`
         });
     }
@@ -1681,7 +1762,8 @@ function deliverySale(data, user, input) {
             paymentMethod: upfrontMethod,
             payments: Array.isArray(input.payments) ? input.payments : undefined,
             note: input.orderNote !== undefined ? text(input.orderNote, 5000) : input.note || '',
-            cod: true
+            cod: true,
+            time: input.time
         },
         {
             permission: 'shipping',
@@ -2150,6 +2232,8 @@ function exchangeImport(data, user, input) {
     const br = branchOf(imp);
     const method = paymentMethod(input.method || 'transfer');
     const supplier = data.suppliers.find((s) => s.id === imp.supplierId || s.code === imp.nccCode);
+    // Toàn bộ chứng từ của lần đổi hàng dùng chung một mốc thời gian do người dùng chọn.
+    const docTime = documentTime(input, user);
 
     // 1. Trả hàng NCC: trừ kho, cấn nợ nhưng KHÔNG ghi phiếu thu (sẽ cấn trừ bên dưới).
     const ret = importReturn(
@@ -2161,7 +2245,7 @@ function exchangeImport(data, user, input) {
             refundMethod: method,
             reason: (input.reason || 'Đổi hàng NCC').slice(0, 500)
         },
-        { settleInCash: false }
+        { settleInCash: false, time: docTime }
     );
 
     // 2. Nhập hàng thay thế: cộng kho, chưa ghi nhận công nợ (chốt ở bước 3).
@@ -2176,7 +2260,7 @@ function exchangeImport(data, user, input) {
             paymentMethod: method,
             note: `Đổi hàng từ ${imp.code}`
         },
-        { deferDebt: true }
+        { deferDebt: true, time: input.time }
     );
 
     const returnValue = amount(ret.totalRefund);
