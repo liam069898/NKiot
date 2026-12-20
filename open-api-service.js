@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const db = require('./db');
-const { FALLBACK_BRANCH } = require('./constants');
+const { FALLBACK_BRANCH, ALL_BRANCHES } = require('./constants');
 
 const TOKEN_PREFIX = 'nk_live_';
 const MAX_TOKENS = 50;
@@ -34,15 +34,68 @@ function maskToken(rawToken) {
     return `${s.slice(0, 12)}...${s.slice(-6)}`;
 }
 
-function allowedBranchesForUser(user, snapshot) {
-    if (user?.role === 'admin') {
-        return new Set((snapshot.branches || []).map((b) => b.name).concat([FALLBACK_BRANCH]));
+function branchDirectory() {
+    return db.readSnapshot().branches.map(({ id, code, name }) => ({ id, code, name }));
+}
+
+function newBranchScope(input) {
+    const directory = branchDirectory();
+    if (input.allBranches !== undefined && typeof input.allBranches !== 'boolean')
+        fail('Phạm vi chi nhánh không hợp lệ.');
+    if (input.allBranches === true) {
+        if (
+            input.branch !== undefined ||
+            input.branchIds !== undefined ||
+            input.branches !== undefined
+        )
+            fail('Không thể chọn đồng thời tất cả và danh sách chi nhánh.');
+        if (!directory.length) fail('Chưa có chi nhánh.');
+        return { allBranches: true, branches: directory };
     }
-    const list =
-        Array.isArray(user?.branches) && user.branches.length
-            ? user.branches
-            : [user?.branch || FALLBACK_BRANCH];
-    return new Set(list);
+    // Older clients send one branch name. New grants always persist stable IDs.
+    if (input.branch !== undefined) {
+        const name = typeof input.branch === 'string' ? input.branch.trim() : '';
+        if (
+            !name ||
+            name === 'ALL' ||
+            name === ALL_BRANCHES ||
+            input.branchIds !== undefined ||
+            input.branches !== undefined
+        )
+            fail('Vui lòng chọn chi nhánh cụ thể.');
+        const branches = directory.filter((b) => b.name === name);
+        if (branches.length !== 1) fail('Chi nhánh không tồn tại.');
+        return { allBranches: false, branches };
+    }
+    const ids = input.branchIds;
+    if (
+        input.branches !== undefined ||
+        !Array.isArray(ids) ||
+        !ids.length ||
+        ids.some((id) => typeof id !== 'string' || !id)
+    )
+        fail('Chọn ít nhất một chi nhánh hợp lệ.');
+    const selected = new Set(ids);
+    const branches = directory.filter((b) => selected.has(b.id));
+    if (branches.length !== ids.length || selected.size !== ids.length)
+        fail('Chi nhánh không tồn tại hoặc bị trùng.');
+    return { allBranches: false, branches };
+}
+
+function resolveBranchScope(row, directory) {
+    if (row.allBranches === 1 && row.branchIds === null) return directory;
+    if (row.allBranches !== 0 || !row.branchIds) return [];
+    let ids;
+    try {
+        ids = JSON.parse(row.branchIds);
+    } catch {
+        return [];
+    }
+    if (!Array.isArray(ids) || !ids.length || ids.some((id) => typeof id !== 'string' || !id))
+        return [];
+    const selected = new Set(ids);
+    const branches = directory.filter((b) => selected.has(b.id));
+    return selected.size === ids.length && branches.length === ids.length ? branches : [];
 }
 
 function effectiveStatus(row, nowIso = new Date().toISOString()) {
@@ -58,13 +111,9 @@ function createToken(user, input = {}) {
     if (!name) fail('Vui lòng nhập tên gợi nhớ cho Token (ví dụ: Website, CRM Chat).', 400);
     if (name.length > 100) fail('Tên gợi nhớ tối đa 100 ký tự.', 400);
 
-    const snapshot = db.readSnapshot();
-    const allowed = allowedBranchesForUser(user, snapshot);
-    const targetBranch = String(input.branch || '').trim();
     if (user.role !== 'admin') fail('Chỉ quản trị viên được quản lý API Token.', 403);
-    if (targetBranch === 'ALL' || targetBranch === 'Toàn bộ chi nhánh')
-        fail('Vui lòng chọn một chi nhánh cụ thể.', 400);
-    if (!allowed.has(targetBranch)) fail('Chi nhánh không tồn tại.', 400);
+    const { allBranches, branches } = newBranchScope(input);
+    const targetBranch = !allBranches && branches.length === 1 ? branches[0].name : '';
 
     const expiresInDays = Number(input.expiresInDays ?? 0);
     if (!Number.isFinite(expiresInDays) || expiresInDays < 0 || expiresInDays > 365) {
@@ -93,8 +142,8 @@ function createToken(user, input = {}) {
         .prepare(
             `INSERT INTO api_tokens (
                 id, name, tokenHash, maskedToken, branch, createdBy, createdByName,
-                scopes, status, expiresAt, lastUsedAt, createdAt, updatedAt, revokedAt
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, '["products:read"]', 'active', ?, NULL, ?, ?, NULL)`
+                scopes, status, expiresAt, lastUsedAt, createdAt, updatedAt, revokedAt, branchIds, allBranches
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, '["products:read"]', 'active', ?, NULL, ?, ?, NULL, ?, ?)`
         )
         .run(
             tokenId,
@@ -106,7 +155,9 @@ function createToken(user, input = {}) {
             user.name || user.username || '',
             expiresAt,
             nowIso,
-            nowIso
+            nowIso,
+            allBranches ? null : JSON.stringify(branches.map((b) => b.id)),
+            Number(allBranches)
         );
 
     return {
@@ -114,7 +165,9 @@ function createToken(user, input = {}) {
         name,
         token: rawToken,
         maskedToken: masked,
-        branch: targetBranch,
+        branch: allBranches ? 'ALL' : targetBranch,
+        allBranches,
+        branches,
         expiresAt,
         createdAt: nowIso
     };
@@ -125,17 +178,27 @@ function listTokens(user) {
     const database = db.getDb();
     const rows = database.prepare('SELECT * FROM api_tokens ORDER BY createdAt DESC').all();
     const nowIso = new Date().toISOString();
-    return rows.map((r) => ({
-        id: r.id,
-        name: r.name,
-        maskedToken: r.maskedToken,
-        branch: r.branch,
-        createdByName: r.createdByName || '',
-        status: effectiveStatus(r, nowIso),
-        expiresAt: r.expiresAt || null,
-        lastUsedAt: r.lastUsedAt || null,
-        createdAt: r.createdAt
-    }));
+    const directory = branchDirectory();
+    return rows.map((r) => {
+        const branches = resolveBranchScope(r, directory);
+        const allBranches = r.allBranches === 1 && branches.length > 0;
+        return {
+            id: r.id,
+            name: r.name,
+            maskedToken: r.maskedToken,
+            branch: allBranches ? 'ALL' : branches.length === 1 ? branches[0].name : '',
+            allBranches,
+            branches,
+            createdByName: r.createdByName || '',
+            status:
+                !branches.length && effectiveStatus(r, nowIso) === 'active'
+                    ? 'invalid'
+                    : effectiveStatus(r, nowIso),
+            expiresAt: r.expiresAt || null,
+            lastUsedAt: r.lastUsedAt || null,
+            createdAt: r.createdAt
+        };
+    });
 }
 
 function revokeToken(user, tokenId) {
@@ -183,8 +246,9 @@ function authenticateOpenRequest(req) {
     if (st === 'expired') {
         fail('API Token này đã hết hạn hiệu lực.', 401);
     }
-    if (!row.branch || row.branch === 'ALL' || row.branch === 'Toàn bộ chi nhánh')
-        fail('Token cũ có phạm vi không an toàn; vui lòng tạo lại token theo chi nhánh.', 401);
+    row.branches = resolveBranchScope(row, branchDirectory());
+    if (!row.branches.length)
+        fail('Phạm vi chi nhánh không hợp lệ. Vui lòng tạo lại API Key.', 401);
     let scopes;
     try {
         scopes = JSON.parse(row.scopes);
@@ -208,10 +272,20 @@ function formatProductMediaUrl(rawPath, tokenRecord) {
     if (!/^\/uploads\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(clean)) return '';
     return `/api/v1/open/media/${mediaId(tokenRecord, clean.slice(9))}`;
 }
-function activeProducts(tokenRecord) {
-    return (db.readSnapshot().products || []).filter(
-        (p) => p.status !== 'archived' && (p.branch || FALLBACK_BRANCH) === tokenRecord.branch
-    );
+function activeProducts(tokenRecord, params = new URLSearchParams()) {
+    let branches = tokenRecord.branches;
+    if (params.has('branch') || params.has('branchId')) {
+        if (params.getAll('branch').length + params.getAll('branchId').length !== 1)
+            fail('Chỉ lọc theo một chi nhánh mỗi lần.');
+        const key = params.has('branchId') ? 'id' : 'code';
+        const value = params.get(key === 'id' ? 'branchId' : 'branch').trim();
+        branches = branches.filter((b) => value && b[key] === value);
+        if (branches.length !== 1) fail('Chi nhánh không thuộc phạm vi API Key.', 403);
+    }
+    const names = new Set(branches.map((b) => b.name));
+    return db
+        .readSnapshot()
+        .products.filter((p) => p.status !== 'archived' && names.has(p.branch || FALLBACK_BRANCH));
 }
 function productView(p, tokenRecord) {
     const urls = (items) =>
@@ -227,9 +301,11 @@ function productView(p, tokenRecord) {
                 .update(JSON.stringify([p.id, serial]))
                 .digest('hex'),
             serialMasked: `***${String(serial).slice(-4)}`,
+            price: Number.isSafeInteger(detail.salePrice) ? detail.salePrice : Number(p.price) || 0,
             condition: detail.condition || p.condition || 'new',
-            conditionDetail: detail.conditionDetail || '',
-            images: urls(detail.images)
+            conditionDetail: detail.conditionDetail || p.conditionDetail || '',
+            description: detail.description || p.description || '',
+            images: urls(detail.images?.length ? detail.images : p.images)
         };
     });
     return {
@@ -250,6 +326,61 @@ function productView(p, tokenRecord) {
         units
     };
 }
+// Group only after scope and filters are applied, but before paginating SKUs.
+function groupByCode(products) {
+    const groups = new Map();
+    for (const product of products) {
+        if (!groups.has(product.code)) groups.set(product.code, []);
+        groups.get(product.code).push(product);
+    }
+    return groups;
+}
+
+function groupedProductView(products, tokenRecord) {
+    if (!tokenRecord.allBranches && tokenRecord.branches.length === 1) {
+        if (products.length !== 1) fail('Mã sản phẩm không duy nhất trong chi nhánh.', 409);
+        return productView(products[0], tokenRecord);
+    }
+    const directory = new Map(tokenRecord.branches.map((b) => [b.name, b]));
+    const views = products.map((p) => ({
+        branch: directory.get(p.branch || FALLBACK_BRANCH),
+        product: productView(p, tokenRecord)
+    }));
+    const available = views.filter((v) => v.product.availability === 'in_stock');
+    const priced = available.length ? available : views;
+    let minPrice = Infinity,
+        maxPrice = 0;
+    for (const { product } of priced) {
+        for (const unit of product.units.length ? product.units : [product]) {
+            minPrice = Math.min(minPrice, unit.price);
+            maxPrice = Math.max(maxPrice, unit.price);
+        }
+    }
+    return {
+        ...priced[0].product,
+        price: minPrice,
+        minPrice,
+        maxPrice,
+        availability: available.length ? 'in_stock' : 'out_of_stock',
+        hasImei: views.some((v) => v.product.hasImei),
+        images: [...new Set(views.flatMap((v) => v.product.images))],
+        branches: views.map(({ branch, product }) => ({
+            ...branch,
+            price: product.price,
+            availability: product.availability,
+            images: product.images
+        })),
+        units: views.flatMap(({ branch, product }) =>
+            product.units.map((unit) => ({
+                ...unit,
+                branchId: branch.id,
+                branchCode: branch.code,
+                branch: branch.name
+            }))
+        )
+    };
+}
+
 function getOpenProducts(tokenRecord, searchParams) {
     const q = (searchParams.get('q') || '').trim().toLowerCase();
     const category = (searchParams.get('category') || '').trim();
@@ -271,7 +402,10 @@ function getOpenProducts(tokenRecord, searchParams) {
         (max !== null && (!Number.isFinite(Number(max)) || Number(max) < 0))
     )
         fail('Giá không hợp lệ.');
-    const rows = activeProducts(tokenRecord)
+    const multi = tokenRecord.allBranches || tokenRecord.branches.length > 1;
+    const inPriceRange = (price) =>
+        (min === null || price >= Number(min)) && (max === null || price <= Number(max));
+    const rows = activeProducts(tokenRecord, searchParams)
         .filter(
             (p) =>
                 (!q ||
@@ -281,30 +415,40 @@ function getOpenProducts(tokenRecord, searchParams) {
                             .includes(q)
                     )) &&
                 (!category || p.category === category) &&
-                (min === null || Number(p.price) >= Number(min)) &&
-                (max === null || Number(p.price) <= Number(max)) &&
                 (!['true', '1'].includes(searchParams.get('in_stock')) ||
                     (p.hasImei
                         ? Array.isArray(p.imeis) && p.imeis.length > 0
                         : Number(p.stock) > 0))
         )
+        .flatMap((p) => {
+            if (min === null && max === null) return [p];
+            if (!multi || !p.hasImei || !p.imeis?.length)
+                return inPriceRange(Number(p.price)) ? [p] : [];
+            const imeis = p.imeis.filter((serial) =>
+                inPriceRange(p.imeiDetails?.[serial]?.salePrice ?? p.price)
+            );
+            return imeis.length ? [{ ...p, imeis }] : [];
+        })
         .sort(
             (a, b) =>
                 String(a.code).localeCompare(String(b.code)) ||
                 String(a.id).localeCompare(String(b.id))
         );
+    const groups = [...groupByCode(rows).values()];
     const offset = (page - 1) * limit;
     return {
         success: true,
         page,
         limit,
-        total: rows.length,
-        hasMore: offset + limit < rows.length,
-        data: rows.slice(offset, offset + limit).map((p) => productView(p, tokenRecord))
+        total: groups.length,
+        hasMore: offset + limit < groups.length,
+        data: groups
+            .slice(offset, offset + limit)
+            .map((group) => groupedProductView(group, tokenRecord))
     };
 }
-function getOpenProductByCode(tokenRecord, code) {
-    const products = activeProducts(tokenRecord);
+function getOpenProductByCode(tokenRecord, code, searchParams) {
+    const products = activeProducts(tokenRecord, searchParams);
     // Catalog/POS codes are case-sensitive. Keep exact identity, with a unique
     // case-insensitive fallback for existing clients that normalize input.
     const exact = products.filter((p) => p.code === code);
@@ -314,8 +458,8 @@ function getOpenProductByCode(tokenRecord, code) {
               (p) => String(p.code || '').toLowerCase() === String(code || '').toLowerCase()
           );
     if (!matches.length) fail('Không tìm thấy sản phẩm.', 404);
-    if (matches.length > 1) fail('Mã sản phẩm không duy nhất trong chi nhánh.', 409);
-    return { success: true, data: productView(matches[0], tokenRecord) };
+    if (groupByCode(matches).size !== 1) fail('Mã sản phẩm không duy nhất.', 409);
+    return { success: true, data: groupedProductView(matches, tokenRecord) };
 }
 function resolveOpenMediaFile(id, uploadsDir, tokenRecord) {
     if (!/^[a-f0-9]{64}$/.test(String(id))) return null;

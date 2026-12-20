@@ -42,6 +42,8 @@ MINIKIOT_DB_PATH=/var/lib/minikiot/minikiot.db npm start
 
 `MINIKIOT_SECURE_COOKIE=1` gắn cờ `Secure` cho cookie phiên. Chỉ bật khi người dùng truy cập bằng HTTPS; nếu không trình duyệt sẽ không gửi cookie.
 
+Giờ chứng từ, ghi bù thời gian và báo cáo theo ngày dùng giờ máy chủ. `server.js` và `admin-server.js` mặc định `TZ=Asia/Ho_Chi_Minh` nếu biến `TZ` chưa đặt, để VPS/container chạy UTC không lệch 7 tiếng. Chỉ đặt `TZ` khác khi cửa hàng thật sự ở múi giờ khác; không đổi `TZ` khi đã có dữ liệu.
+
 Không mở trực tiếp cổng `3000` ra Internet. Chạy bằng tài khoản hệ thống riêng, quyền ghi chỉ cho thư mục database và backup.
 
 ## Nginx

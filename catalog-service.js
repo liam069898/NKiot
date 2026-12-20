@@ -269,7 +269,10 @@ function createCatalog(user, input = {}) {
                 ? 1
                 : 0
             : candidates.reduce((sum, c) => sum + (Number(c.stock) || 0), 0);
-        const defaultPrice = Number(primary.price) || 0;
+        const imeiSalePrice = Number.isSafeInteger(imeiDetail?.salePrice)
+            ? imeiDetail.salePrice
+            : null;
+        const defaultPrice = imeiSalePrice !== null ? imeiSalePrice : Number(primary.price) || 0;
         const customPrice =
             itemObj.displayPrice !== undefined &&
             itemObj.displayPrice !== null &&
@@ -281,7 +284,7 @@ function createCatalog(user, input = {}) {
         const customDesc =
             typeof itemObj.description === 'string'
                 ? itemObj.description.trim()
-                : String(imeiDetail?.note || primary.description || primary.notes || '').trim();
+                : String(imeiDetail?.description || primary.description || '').trim();
 
         const allImages = [];
         if (wantImei) {

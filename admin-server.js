@@ -1,5 +1,7 @@
 'use strict';
 // Local super-admin portal: provisions seller POS databases/config. Bound to loopback only.
+// Giờ sao lưu tự động và POS con (thừa hưởng env) mặc định theo giờ Việt Nam; TZ có sẵn được giữ.
+if (require.main === module) process.env.TZ ??= 'Asia/Ho_Chi_Minh';
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');

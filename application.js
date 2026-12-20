@@ -242,7 +242,7 @@ function productHasHistory(data, product) {
         hasCode = (doc) => doc.items.some((item) => item.code === product.code);
     return (
         ['invoices', 'imports', 'returns', 'stocktakes'].some((table) =>
-            data[table].some((doc) => branchOf(doc) === branch && hasCode(doc))
+            (data[table] || []).some((doc) => branchOf(doc) === branch && hasCode(doc))
         ) ||
         data.transfers.some(
             (doc) => (doc.fromBranch === branch || doc.toBranch === branch) && hasCode(doc)
@@ -309,7 +309,10 @@ function validateRecord(table, row, data, old, user) {
             fail('Không được sửa kho khác.', 403);
         if (old && (row.code !== old.code || row.branch !== old.branch))
             fail('Không thể đổi mã/chi nhánh của sản phẩm có sẵn.');
-        if (old && row.price !== old.price) requirePermission(user, 'posPrice');
+        if (old && row.price !== old.price) {
+            requirePermission(user, 'posPrice');
+            if (!row.price) fail('Giá bán phải lớn hơn 0.');
+        }
         if (old && row.stock !== old.stock && productHasHistory(data, old))
             fail(
                 'Không thể sửa trực tiếp tồn kho của sản phẩm đã phát sinh giao dịch. Hãy dùng phiếu nhập hoặc kiểm kho.',
@@ -356,6 +359,28 @@ function validateRecord(table, row, data, old, user) {
             ) {
                 fail('Chi tiết IMEI không hợp lệ.');
             }
+            for (const [serial, detail] of Object.entries(row.imeiDetails)) {
+                if (!detail || typeof detail !== 'object' || Array.isArray(detail))
+                    fail(`Chi tiết IMEI ${serial} không hợp lệ.`);
+                if (
+                    detail.salePrice !== undefined &&
+                    (!Number.isSafeInteger(detail.salePrice) || detail.salePrice < 0)
+                )
+                    fail(`Giá bán IMEI ${serial} không hợp lệ.`);
+            }
+        }
+        // Compare both sides: removing a private price also changes the price at POS.
+        const previous = old?.imeiDetails || {};
+        const next = row.imeiDetails || {};
+        for (const serial of new Set([...Object.keys(previous), ...Object.keys(next)])) {
+            // An empty legacy entry and no entry both mean “use product defaults”.
+            if (equal(previous[serial] ?? {}, next[serial] ?? {})) continue;
+            if (!row.hasImei || !row.imeis.includes(serial))
+                fail('Chỉ được cập nhật thông tin IMEI đang tồn kho.', 409);
+            const price = next[serial]?.salePrice;
+            if (price === previous[serial]?.salePrice) continue;
+            requirePermission(user, 'posPrice');
+            if (!(price ?? row.price)) fail(`Giá bán IMEI ${serial} phải lớn hơn 0.`);
         }
         const otherSerials = new Set(
             data.products.filter((p) => p.id !== row.id).flatMap((p) => p.imeis || [])
@@ -492,6 +517,7 @@ function syncProductCodesAcrossBranches(data, user, originalProducts, oldBranchI
                 id: nextId(code, branch),
                 branch: branch.name,
                 stock: 0,
+                imeiDetails: {},
                 imeis: []
             };
             validateRecord('products', row, data, undefined, user);
@@ -736,6 +762,58 @@ function applyEdit(data, user, incoming, partial = false) {
         fail('Phải giữ ít nhất một quản trị viên hoạt động.');
     return { saved: true };
 }
+// Only catalogue edits change the selling price of an existing unit. POS overrides
+// belong to the invoice, not to the warehouse price history.
+function recordImeiPrices(database, previous, products, user, requestId) {
+    let insert;
+    const time = new Date().toISOString();
+    for (const product of products) {
+        const old = previous.get(product.id);
+        if (!old?.hasImei || !product.hasImei || old === product) continue;
+        const stock = new Set(old.imeis || []);
+        for (const serial of product.imeis || []) {
+            if (!stock.has(serial)) continue;
+            const before = old.imeiDetails?.[serial]?.salePrice;
+            const after = product.imeiDetails?.[serial]?.salePrice;
+            const from = before ?? old.price;
+            const to = after ?? product.price;
+            if (from === to && (before == null) === (after == null)) continue;
+            insert ??= database.prepare(`INSERT INTO imei_price_history
+                (productId,branch,serial,oldPrice,newPrice,oldPrivate,newPrivate,changedBy,changedAt,requestId)
+                VALUES (?,?,?,?,?,?,?,?,?,?)`);
+            insert.run(
+                product.id,
+                branchOf(product),
+                serial,
+                from,
+                to,
+                Number(before != null),
+                Number(after != null),
+                user.name || user.username || user.id,
+                time,
+                requestId
+            );
+        }
+    }
+}
+function imeiPriceHistory(user, productId, serial) {
+    requirePermission(user, 'products');
+    const data = db.readSnapshot();
+    const product = data.products.find((p) => p.id === productId);
+    if (
+        !product ||
+        !allowedBranches(user, data).includes(branchOf(product)) ||
+        !product.imeis?.includes(serial)
+    )
+        fail('Không tìm thấy máy trong kho.', 404);
+    return db
+        .getDb()
+        .prepare(
+            `SELECT oldPrice,newPrice,oldPrivate,newPrivate,changedBy,changedAt
+        FROM imei_price_history WHERE productId=? AND branch=? AND serial=? ORDER BY id DESC LIMIT 50`
+        )
+        .all(productId, branchOf(product), serial);
+}
 function transact(user, envelope) {
     if (
         !envelope ||
@@ -773,12 +851,18 @@ function transact(user, envelope) {
         const current = data.users.find((u) => u.id === user.id);
         if (!current || current.status !== 'active') fail('Phiên đăng nhập đã hết hiệu lực.', 401);
         user = current;
+        const previousProducts =
+            envelope.type === 'edit' || envelope.type === 'catalogPatch'
+                ? new Map(data.products.map((p) => [p.id, p]))
+                : null;
         const result =
             envelope.type === 'edit'
                 ? applyEdit(data, user, envelope.payload)
                 : envelope.type === 'catalogPatch'
                   ? applyCatalogPatch(data, user, envelope.payload)
                   : execute(data, user, envelope.type, envelope.payload || {});
+        if (previousProducts)
+            recordImeiPrices(d, previousProducts, data.products, user, envelope.requestId);
         syncSharedAvailability(data);
         if (saleDraft) db.saveSaleData(saleDraft.base, data);
         else db.saveAllData(data, true);
@@ -805,4 +889,4 @@ function transact(user, envelope) {
         throw e;
     }
 }
-module.exports = { project, revision, transact, diffViews };
+module.exports = { project, revision, transact, diffViews, imeiPriceHistory };

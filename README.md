@@ -13,7 +13,7 @@ npm start
 Mở `http://localhost:3000`. Thiết bị cùng LAN dùng `http://<IP-máy-chủ>:3000`. Không mở trực tiếp `index.html` bằng `file://`.
 
 - POS và lệnh backup dùng chung thứ tự chọn database: `NKIOT_DB_PATH`, `MINIKIOT_DB_PATH`, rồi `nkiot.db` nếu đã tồn tại, nếu không là `minikiot.db` trong thư mục dự án. Khi vận hành nên luôn đặt đường dẫn tuyệt đối qua biến môi trường.
-- `HOST` mặc định `0.0.0.0`, `PORT` mặc định `3000`.
+- `HOST` mặc định `0.0.0.0`, `PORT` mặc định `3000`. `TZ` mặc định `Asia/Ho_Chi_Minh` (giờ chứng từ và báo cáo theo ngày tính theo giờ máy chủ).
 - Database mới có danh mục/chi nhánh mặc định, bảng nghiệp vụ trống và tài khoản `admin`. Mật khẩu ngẫu nhiên được in một lần ở terminal. Có thể đặt `MINIKIOT_ADMIN_PASSWORD` trước lần khởi tạo đầu tiên, từ 8 đến 1024 ký tự.
 - Với database có sẵn, tài khoản và mật khẩu đăng nhập được giữ nguyên; mật khẩu được chuyển sang dạng băm. Nên đổi các mật khẩu ngắn/mặc định còn lại.
 - Phiên đăng nhập nằm trong bộ nhớ máy chủ; khởi động lại máy chủ yêu cầu đăng nhập lại. Giao dịch chờ và khóa chống ghi trùng vẫn được lưu bền vững.
@@ -112,6 +112,23 @@ Nút xuất JSON trong giao diện chỉ xuất dữ liệu tài khoản đượ
 - Hàng trả về vẫn nhập lại kho như luồng trả hàng hiện tại; người dùng tự ghi chú "lỗi" nếu cần. Đổi hàng không sinh doanh thu/quỹ ảo: phần cấn trừ không được ghi thêm vào doanh thu hoặc chi phí.
 - Ngang giá không phát sinh thu/chi; hàng mới đắt hơn thì khách/NCC trả thêm, rẻ hơn thì hoàn lại.
 
+## Giá bán theo từng IMEI và giá bán khi nhập hàng
+
+- Hàng quản lý Serial/IMEI có thể đặt **giá bán riêng cho từng máy** trong `product.imeiDetails[serial].salePrice`. Máy chưa có giá riêng dùng giá bán chung của mã hàng (`product.price`), nên dữ liệu cũ không bị đổi giá.
+- **Khi nhập hàng:** mỗi dòng có thêm ô _Giá bán_. Với hàng IMEI, giá dòng là **giá mặc định cho máy mới**; máy đã được chỉnh giá riêng sẽ giữ nguyên khi đổi giá dòng. Giá 0/trống không được lưu thành giá bán. Hàng không IMEI cập nhật giá bán chung của mã hàng. Chỉ cần quyền `posPrice` khi giá bán thực sự thay đổi; nhập hàng với giá mặc định không đòi quyền này. Giá nhập (giá vốn) vẫn tách riêng, tổng tiền hàng và công nợ NCC chỉ tính theo giá nhập.
+- **Tại POS:** bấm chọn IMEI để xem và sửa giá bán từng máy. Tổng tiền dòng hàng là tổng giá các máy đã chọn; hóa đơn lưu `imeiPrices` theo serial nên doanh thu, trả hàng, hủy và đổi hàng dùng đúng giá lịch sử của từng máy.
+- **Giá kho đổi khi POS đang mở:** khi thanh toán, POS so giá từng IMEI đang chọn với giá đã lưu lúc thêm vào giỏ. Nếu giá kho đã đổi, hệ thống dừng lại, hiển thị danh sách giá cũ → giá mới và yêu cầu xác nhận cập nhật (giữ nguyên giá thu ngân đã tự nhập) trước khi kiểm tra lại tiền khách đưa. Server cũng từ chối hóa đơn gửi kèm giá IMEI cũ (409) để tránh bán sai giá.
+- **Hàng hóa → Chi tiết → Thiết lập giá** (hoặc bấm `IMEI (n)`) mở bảng **Thiết lập giá & thông tin sản phẩm**. Chọn một chi nhánh, tìm serial, lọc theo nguồn giá, ảnh, mô tả hoặc trạng thái chỉnh sửa. Danh mục hiển thị khoảng giá các máy còn tồn.
+- Khi xem tất cả chi nhánh, chọn kho trong bảng để sửa mà không đổi chi nhánh của POS. Sửa giá ngay trên dòng hoặc trong bảng chi tiết máy. Giá phải là số nguyên dương. **Xóa giá riêng** đưa máy về giá chung của mã hàng.
+- **Áp giá hàng loạt** theo máy đã chọn, kết quả lọc hoặc toàn bộ tồn kho. Xem trước số máy thay đổi, được giữ nguyên và dưới giá vốn. Mặc định giữ giá riêng và giá vừa sửa, chỉ thay thế nếu tích **Ghi đè**. **Áp dụng vào bản nháp** chưa ghi xuống kho.
+- Bấm dòng máy hoặc nhấn Enter trên Serial để chỉnh giá, **Mô tả sản phẩm**, ảnh và video. Bấm lại dòng đó để đóng hoặc bấm dòng khác để chuyển máy. Trên màn hình nhỏ dùng mũi tên quay lại. Máy chưa có mô tả riêng sẽ hiện chi tiết kiểm định cũ nếu có. Ghi chú nội bộ cũ không được dùng làm mô tả. Catalog đã phát hành giữ bản chụp ban đầu.
+- **Quay lại** giữ nội dung đang sửa, **Khôi phục máy này** bỏ thay đổi của một serial. **Bỏ bản nháp** bỏ toàn bộ thay đổi sau khi xác nhận. **Lưu thay đổi (n)** (Ctrl/⌘ + S) ghi tất cả máy trong bản nháp, kể cả máy ngoài bộ lọc. Nếu tệp tải lỗi, chọn **Xem lỗi** rồi **Thử lại** hoặc **Bỏ qua** trước khi lưu. Nếu chưa rõ kết quả lưu, chọn **Kiểm tra kết quả**. Quyền `products` cho phép sửa thông tin; sửa giá cần thêm `posPrice`.
+- **Lịch sử giá bán** ở cuối chi tiết máy hiển thị tối đa 50 thay đổi gần nhất của serial đang tồn theo sản phẩm và chi nhánh, gồm người sửa, thời gian, giá cũ, giá mới và nguồn giá. Từ phiên bản cơ sở dữ liệu 19, hệ thống ghi thay đổi giá qua danh mục, không ghi giá sửa tạm tại POS hoặc bản nháp, không suy đoán lịch sử cũ.
+- **Cập nhật giá cho hàng đã nhập kho:** mở Hàng hóa → Sửa (cần quyền `posPrice`). Hàng không IMEI sửa trực tiếp ô *Giá bán* (phải lớn hơn 0). Hàng IMEI: sửa *Giá bán* rồi tích **“Áp dụng giá bán mới cho tất cả IMEI đang tồn kho”** để ghi giá mới cho mọi máy thuộc chi nhánh; không tích thì chỉ đổi giá chung (dùng cho máy chưa có giá riêng). Giá vốn, tồn kho và IMEI không bị thay đổi; hóa đơn cũ giữ nguyên giá lịch sử.
+- Hủy phiếu nhập hoàn nguyên giá bán đã đặt (máy nhập mới bị gỡ khỏi danh mục). Xóa/ngừng kinh doanh vẫn đi qua nghiệp vụ danh mục hiện có.
+- Báo cáo tồn kho tính giá trị bán theo giá từng IMEI; Open API trả `price` cho từng unit; catalog gửi khách mặc định lấy giá theo IMEI đã chọn.
+- **Giới hạn:** hàng không quản lý Serial vẫn chỉ có một giá bán chung cho mỗi mã (muốn nhiều giá cho hàng không IMEI cần thêm quản lý theo lô/mã đơn vị ở giai đoạn sau).
+
 ## Báo cáo Lãi lỗ
 
 - Trang Báo cáo có thêm tab **Lãi lỗ**: doanh thu thuần − giá vốn hàng bán − chi phí hoạt động = **lợi nhuận trước thuế (tạm tính)**. Số này chưa trừ thuế TNDN, khấu hao và chi phí phân bổ nên được ghi rõ là tạm tính.
@@ -181,6 +198,13 @@ không cần cài Deplao. Kiểm thử HTTP cho bên tích hợp vẫn ở `/Use
 
 Xem [trạng thái sửa lỗi](FIXES.md), [báo cáo review ban đầu](CODE_REVIEW.md),
 [rà soát và dọn mã 2026-11-07](CLEANUP_REVIEW.md) và [triển khai HTTPS/reverse proxy](DEPLOYMENT.md).
+
+## Phạm vi API Key hàng hóa
+
+- **Cài đặt → Kết nối Deplao (API Key) → Tạo API Key mới**: quản trị viên chọn một hoặc nhiều chi nhánh trong cùng cửa hàng. **Chọn hết hiện có** chỉ chọn danh sách hiện tại. **Tất cả chi nhánh** bao gồm cả chi nhánh được tạo sau này. Quyền vẫn chỉ đọc sản phẩm và ảnh.
+- `POST /api/tokens`: gửi `name`, `expiresInDays` và một trong hai trường `branchIds: ["id1", "id2"]` hoặc `allBranches: true`. Vẫn nhận `branch` là tên một chi nhánh cho ứng dụng cũ. Không dùng `branch: "ALL"`. Khi nâng cấp cơ sở dữ liệu lên phiên bản 20, key hợp lệ cũ được gắn với ID của chi nhánh tương ứng, không được tự mở rộng. Key không xác định được chi nhánh cần tạo lại.
+- `GET /api/v1/open/branches` trả ID, mã và tên các chi nhánh được cấp. Danh sách và chi tiết `GET /api/v1/open/products[/<code>]` có thể lọc bằng `?branch=CN01` (mã) hoặc `?branchId=...` (ID). Các đường dẫn này và `/api/v1/open/media/:id` yêu cầu `Authorization: Bearer …`.
+- Với key nhiều chi nhánh hoặc tất cả, API gộp theo mã hàng trước khi phân trang. `branches` chứa giá niêm yết, ảnh và trạng thái theo kho; `units` có `branchId`, `branchCode`, `branch` và giá của từng máy. `price` là giá thấp nhất trong khoảng `minPrice`–`maxPrice` của hàng còn tồn, hoặc của danh mục nếu hết hàng. `min_price` và `max_price` lọc theo giá từng máy. Key cố định một chi nhánh giữ định dạng và cách lọc giá cũ.
 
 ## Bảo mật phiên và dữ liệu vận hành
 

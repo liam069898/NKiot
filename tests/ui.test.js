@@ -1877,6 +1877,73 @@ test('Create import modal sends the manual import time only when allowed and pic
     }
 });
 
+test('Import exchange modal sends the manual exchange time only when allowed and picked', async () => {
+    const dom = browser(),
+        w = dom.window;
+    try {
+        const doc = w.document;
+        w.eval(`
+            window.commanded = null;
+            KVStore.command = async (cmd, payload) => {
+                window.commanded = { cmd, payload };
+                return { code: 'DH-TIME-001' };
+            };
+            KVStore.data.products.push({
+                id: 'p_imex_t', code: 'SP_IMEX_T', name: 'Phụ kiện', branch: 'Kalo HCM',
+                status: 'active', price: 100000, costPrice: 50000, stock: 5, hasImei: false, imeis: []
+            });
+            KVStore.data.imports = [{
+                id: 'PN_TIME', code: 'PN_TIME', branch: 'Kalo HCM', status: 'imported', nccName: 'NCC A',
+                needPay: 100000, paid: 100000,
+                items: [{ code: 'SP_IMEX_T', name: 'Phụ kiện', qty: 2, price: 50000 }]
+            }];
+            KVStore.data.import_returns = [];
+            KVStore.user.role = 'staff';
+            KVStore.user.permissions = { imports: true, products: true, suppliers: true };
+        `);
+        w.openImportExchangeModal('PN_TIME');
+        const wrap = doc.getElementById('imex-time-field');
+        assert.ok(
+            wrap.classList.contains('hidden'),
+            'Ô thời gian đổi hàng phải ẩn khi thiếu quyền'
+        );
+
+        w.eval('KVStore.user.permissions.editTime = true;');
+        w.openImportExchangeModal('PN_TIME');
+        assert.ok(
+            !wrap.classList.contains('hidden'),
+            'Ô thời gian đổi hàng phải hiện khi có quyền'
+        );
+        doc.getElementById('imex-ret-chk-0').checked = true;
+        doc.getElementById('imex-exch-qty-SP_IMEX_T').value = '1';
+        w.recalculateImportExchange();
+
+        // Thời gian ở tương lai bị chặn, không gửi lệnh.
+        const later = new Date(Date.now() + 5 * 60 * 60 * 1000);
+        doc.getElementById('imex-time-input').value = w.toDateTimeLocalValue(later);
+        w.updateImportExchangeTimeState();
+        assert.match(doc.getElementById('imex-time-hint').textContent, /tương lai/);
+        await w.submitImportExchange();
+        assert.equal(w.eval('window.commanded'), null, 'Không được gửi lệnh khi thời gian sai');
+
+        doc.getElementById('imex-time-input').value = '2026-11-19T14:05';
+        w.updateImportExchangeTimeState();
+        assert.equal(doc.getElementById('imex-time-reset-btn').classList.contains('hidden'), false);
+        assert.match(doc.getElementById('imex-time-hint').textContent, /19\/11\/2026 14:05/);
+        await w.submitImportExchange();
+        const commanded = w.eval('window.commanded');
+        assert.equal(commanded.cmd, 'exchange_import');
+        assert.equal(commanded.payload.time, '2026-11-19T14:05');
+
+        // Mở lại modal: ô thời gian về mặc định (giờ lưu phiếu).
+        w.openImportExchangeModal('PN_TIME');
+        assert.equal(doc.getElementById('imex-time-input').value, '');
+        assert.equal(doc.getElementById('imex-time-reset-btn').classList.contains('hidden'), true);
+    } finally {
+        dom.window.close();
+    }
+});
+
 test('Create import modal searches products, adds non-IMEI and IMEI items, and saves new import receipt', async () => {
     const dom = browser(),
         w = dom.window;
@@ -2260,7 +2327,589 @@ test('IMEI editor and import inspection preserve markup as text and safe event a
     }
 });
 
-test('refresh renders only the current view; navigating to invoices renders fresh data', () => {
+test('POS uses per-IMEI sale prices, shows them in the cart and sends imeiPrices on checkout', async () => {
+    const dom = browser(),
+        w = dom.window;
+    try {
+        const doc = w.document;
+        w.eval(`
+            window.commanded = null;
+            KVStore.command = async (cmd, payload) => {
+                window.commanded = { cmd, payload };
+                return { code: 'HD_IMEI_PRICE', total: 270000, items: payload.items };
+            };
+            KVStore.data.products = [{
+                id: 'P_USED_PRICE', code: 'P_USED_PRICE', name: 'Máy cũ theo IMEI',
+                branch: 'Kalo HCM', status: 'active', stock: 2, costPrice: 5000000,
+                price: 6000000, hasImei: true, imeis: ['IMEI-P1', 'IMEI-P2'],
+                imeiDetails: {
+                    'IMEI-P1': { salePrice: 12000000, condition: 'good' },
+                    'IMEI-P2': { salePrice: 15000000, condition: 'like_new' }
+                }
+            }];
+            KVStore.user.role = 'admin';
+            state.currentView = 'pos';
+            state.posMode = 'counter';
+            state.posTabs[0].cart = [{ code: 'P_USED_PRICE', name: 'Máy cũ theo IMEI', price: 6000000, listPrice: 6000000, qty: 1, stock: 2, hasImei: true, selectedImeis: [], imeiPrices: {} }];
+        `);
+        w.openPosImeiSelector('P_USED_PRICE');
+        const priceInputs = doc.querySelectorAll('#pos-imei-list-container [data-imei-price]');
+        assert.equal(priceInputs.length, 2);
+        assert.equal(priceInputs[0].value, '12000000');
+        assert.equal(priceInputs[1].value, '15000000');
+
+        // Chọn cả hai máy với hai giá khác nhau.
+        const rows = doc.querySelectorAll('#pos-imei-list-container label');
+        for (const row of rows) {
+            const cb = row.querySelector('input[type="checkbox"]');
+            cb.checked = true;
+            cb.dispatchEvent(new w.Event('change'));
+        }
+        w.savePosSelectedImeis();
+        assert.deepEqual(
+            JSON.parse(JSON.stringify(w.eval('state.posTabs[0].cart[0].imeiPrices'))),
+            { 'IMEI-P1': 12000000, 'IMEI-P2': 15000000 }
+        );
+        assert.equal(w.eval('posCartItemTotal(state.posTabs[0].cart[0])'), 27000000);
+        // Giỏ hiển thị giá riêng từng máy.
+        assert.match(doc.getElementById('pos-cart-list').textContent, /IMEI-P1 · 12\.000\.000 đ/);
+        assert.match(doc.getElementById('pos-cart-list').textContent, /IMEI-P2 · 15\.000\.000 đ/);
+
+        // Thanh toán gửi đúng giá từng IMEI lên server, không gửi salePrice dòng chung.
+        w.setPosCustomerGiven(27000000);
+        w.handlePosTenderInput('27000000');
+        await w.checkoutPos();
+        const sent = w.eval('window.commanded');
+        assert.equal(sent.cmd, 'sale');
+        assert.equal(sent.payload.items[0].salePrice, undefined);
+        assert.deepEqual(JSON.parse(JSON.stringify(sent.payload.items[0].imeiPrices)), {
+            'IMEI-P1': 12000000,
+            'IMEI-P2': 15000000
+        });
+    } finally {
+        dom.window.close();
+    }
+});
+
+test('Thiết lập giá replaces duplicate shortcuts and respects branch and price permissions', async () => {
+    const dom = browser(),
+        w = dom.window,
+        doc = w.document;
+    try {
+        w.openAddProductModal('SP001');
+        assert.equal(doc.getElementById('prod-edit-imei-prices'), null);
+        await w.closeModalWithCheck('product-modal');
+        await w.selectActiveBranch(w.ALL_BRANCHES);
+        w.renderProducts();
+        assert.equal(doc.querySelector('#products-tbody [data-stock-prices]'), null);
+        w.toggleProductRowDetail('SP001');
+        const link = doc.getElementById('prod-detail-edit-imei');
+        assert.equal(link.textContent, 'Thiết lập giá');
+        link.click();
+        assert.ok(!doc.getElementById('product-imeis-modal').classList.contains('hidden'));
+        const price = () => doc.querySelector('#prod-imeis-list [data-imei-sale-price]');
+        const picker = doc.getElementById('imei-editor-branch');
+        assert.ok(price().readOnly);
+        assert.ok(!picker.parentElement.classList.contains('hidden'));
+        w.eval("selectedCatalogItems.set('draft', {name:'Máy đã chọn'})");
+        picker.value = 'Kalo HCM';
+        await picker.onchange();
+        assert.equal(w.getCurrentBranch(), w.ALL_BRANCHES);
+        assert.equal(w.eval('imeiDraft.branch'), 'Kalo HCM');
+        assert.equal(w.eval('selectedCatalogItems.size'), 1);
+        assert.ok(!price().readOnly);
+        await w.closeModalWithCheck('product-imeis-modal');
+        await w.selectActiveBranch('Kalo HCM');
+        w.eval("KVStore.user = {...KVStore.user, role:'staff', permissions:{products:true}}");
+        w.viewProductImeis('SP001');
+        assert.ok(price().readOnly);
+        assert.match(doc.getElementById('imei-rights').textContent, /Chỉ xem giá/);
+        assert.ok(doc.getElementById('prod-imeis-bulk-price-wrap').classList.contains('hidden'));
+        doc.querySelector('#prod-imeis-list [data-serial-link]').click();
+        assert.equal(doc.querySelector('.device-panel [data-field="internalNote"]'), null);
+        const input = doc.querySelector('.device-panel [data-field="description"]');
+        input.value = 'Chỉ cập nhật mô tả';
+        input.dispatchEvent(new w.Event('input'));
+        assert.equal(doc.getElementById('imei-save').disabled, false);
+        assert.equal(price().readOnly, true);
+    } finally {
+        dom.window.close();
+    }
+});
+
+test('device rows toggle details without intercepting prices, selection or serial copy', () => {
+    const dom = browser(),
+        w = dom.window,
+        doc = w.document;
+    try {
+        w.eval('copyTextToClipboard = serial => { window.copied = serial; }');
+        w.viewProductImeis('SP001');
+        const rows = () => doc.querySelectorAll('#prod-imeis-list .device-row');
+        const first = rows()[0],
+            serial = first.dataset.serial;
+        const panel = doc.getElementById('imei-info');
+        assert.equal(
+            doc.querySelector('#imei-filter-condition, #prod-imeis-list [data-expand]'),
+            null
+        );
+        first.querySelector('input[type=checkbox]').click();
+        first
+            .querySelector('[data-copy] svg')
+            .dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+        first.querySelector('[data-imei-sale-price]').click();
+        assert.equal(w.copied, serial);
+        assert.equal(w.eval('imeiDraft.selected.size'), 1);
+        assert.equal(panel.hidden, true);
+        first.click();
+        assert.equal(panel.hidden, false);
+        assert.equal(panel.querySelector('[data-imei-sale-price]').dataset.imeiSalePrice, serial);
+        const input = panel.querySelector('textarea[data-field=description]');
+        input.value = 'Máy đẹp, đủ hộp';
+        input.dispatchEvent(new w.Event('input'));
+        rows()[1].click();
+        assert.equal(
+            panel.querySelector('[data-imei-sale-price]').dataset.imeiSalePrice,
+            rows()[1].dataset.serial
+        );
+        rows()[1].click();
+        assert.equal(panel.hidden, true);
+        assert.equal(rows()[0].querySelector('[data-description]').textContent, input.value);
+        assert.equal(rows()[0].querySelector('input[type=checkbox]').checked, true);
+        assert.equal(doc.activeElement, rows()[1].querySelector('[data-serial-link]'));
+    } finally {
+        w.close();
+    }
+});
+
+test('warehouse IMEI list lets an authorized user edit a per-IMEI sale price', async () => {
+    const dom = browser(),
+        w = dom.window;
+    try {
+        const doc = w.document;
+        w.eval(`
+            window.commanded = null;
+            KVStore.command = async (cmd, payload) => {
+                window.commanded = { cmd, payload };
+                return { saved: true };
+            };
+            KVStore.user.role = 'admin';
+            KVStore.data.products = [{
+                id: 'P_USED_EDIT', code: 'P_USED_EDIT', name: 'Máy cũ kho',
+                branch: 'Kalo HCM', status: 'active', stock: 1, costPrice: 3000000,
+                price: 5000000, hasImei: true, imeis: ['IMEI-EDIT-1'],
+                imeiDetails: { 'IMEI-EDIT-1': { salePrice: 5000000, condition: 'good' } }
+            }];
+        `);
+        w.viewProductImeis('P_USED_EDIT');
+        const input = doc.querySelector('#prod-imeis-list [data-imei-sale-price]');
+        assert.ok(input, 'phải có ô giá bán cho từng IMEI trong kho');
+        assert.equal(input.value, '5.000.000');
+        input.value = '6500000';
+        input.dispatchEvent(new w.Event('input'));
+        await w.saveImeiDraft();
+        const sent = w.eval('window.commanded');
+        assert.equal(sent.cmd, 'catalogPatch');
+        assert.equal(
+            sent.payload.tables.products.upsert[0].imeiDetails['IMEI-EDIT-1'].salePrice,
+            6500000
+        );
+    } finally {
+        dom.window.close();
+    }
+});
+
+test('device editor protects stored and draft prices by default across 14 serials', async () => {
+    const dom = browser(),
+        w = dom.window,
+        doc = w.document;
+    try {
+        w.eval(`
+            KVStore.user.role = 'admin';
+            KVStore.data.products = [{
+                id:'P', code:'P', name:'Đồng hồ', branch:'Kalo HCM', status:'active',
+                stock:14, price:22000000, costPrice:12300000, hasImei:true,
+                imeis:Array.from({length:14},(_,i)=>'SN-'+(i+1)),
+                imeiDetails:{'SN-2':{salePrice:18600000}}
+            }];
+            KVStore.command = async (type, payload) => { window.saved = payload.tables.products.upsert[0]; };
+        `);
+        w.viewProductImeis('P', 'SN-1');
+        assert.equal(doc.querySelectorAll('.device-row').length, 1);
+        const price = doc.querySelector('[data-imei-sale-price]');
+        price.value = '19300000';
+        price.dispatchEvent(new w.Event('input'));
+        w.clearDeviceFilters();
+        w.toggleDeviceBulk();
+        const scope = doc.getElementById('imei-scope');
+        scope.value = 'all';
+        scope.dispatchEvent(new w.Event('change'));
+        assert.equal(doc.getElementById('imei-overwrite').checked, false);
+        assert.equal(doc.getElementById('imei-overwrite-count').textContent, '2');
+        const bulkPrice = doc.getElementById('prod-imeis-bulk-price');
+        bulkPrice.value = '20000000';
+        bulkPrice.dispatchEvent(new w.Event('input'));
+        assert.match(
+            doc.getElementById('imei-bulk-preview').textContent,
+            /12 máy sẽ cập nhật · 2 máy giữ nguyên/
+        );
+        assert.equal(w.eval('imeiDraft.changes.size'), 1);
+        doc.getElementById('imei-bulk-form').dispatchEvent(new w.Event('submit'));
+        assert.equal(doc.getElementById('imei-save').textContent, 'Lưu thay đổi (13)');
+        assert.equal(w.saved, undefined);
+        await w.saveImeiDraft();
+        const details = w.saved.imeiDetails;
+        assert.equal(details['SN-1'].salePrice, 19300000);
+        assert.equal(details['SN-2'].salePrice, 18600000);
+        assert.equal(Object.values(details).filter((d) => d.salePrice === 20000000).length, 12);
+    } finally {
+        w.close();
+    }
+});
+
+test('device editor keeps drafts when discard is cancelled and restores only the requested machine', async () => {
+    const dom = browser(),
+        w = dom.window,
+        doc = w.document;
+    try {
+        w.eval("KVStore.user.role='admin'");
+        w.viewProductImeis('SP001');
+        const reset = doc.getElementById('imei-reset');
+        assert.equal(reset.hidden, true);
+        const [one, two] = doc.querySelectorAll('[data-imei-sale-price]');
+        const serial = one.dataset.imeiSalePrice;
+        const original = one.value;
+        for (const input of [one, two]) {
+            input.value = '7777777';
+            input.dispatchEvent(new w.Event('input'));
+        }
+        assert.equal(reset.hidden, false);
+        const cancel = w.discardDevices();
+        doc.getElementById('action-dialog-cancel').click();
+        await cancel;
+        assert.equal(w.eval('imeiDraft.changes.size'), 2);
+        for (const target of [serial, undefined]) {
+            const discard = w.discardDevices(target);
+            doc.getElementById('action-dialog-form').dispatchEvent(new w.Event('submit'));
+            await discard;
+            assert.equal(w.eval('imeiDraft.changes.size'), target ? 1 : 0);
+            assert.equal(doc.querySelector('[data-imei-sale-price]').value, original);
+        }
+        assert.equal(reset.hidden, true);
+    } finally {
+        w.close();
+    }
+});
+
+test('device editor previews low prices and discards a cancelled bulk action without changing the draft', () => {
+    const dom = browser(),
+        w = dom.window,
+        doc = w.document;
+    try {
+        w.eval(
+            `KVStore.user.role='admin'; KVStore.data.products=[{id:'P',code:'P',name:'Máy',branch:'Kalo HCM',hasImei:true,stock:2,price:200000,costPrice:100000,imeis:['X','Y'],imeiDetails:{Y:{salePrice:150000}}}]`
+        );
+        w.viewProductImeis('P');
+        doc.querySelector('.device-row input[type=checkbox]').click();
+        const dialog = doc.getElementById('prod-imeis-bulk-price-wrap');
+        assert.ok(dialog.classList.contains('hidden'));
+        w.toggleDeviceBulk();
+        assert.equal(doc.getElementById('imei-scope').value, 'selected');
+        const input = doc.getElementById('prod-imeis-bulk-price');
+        input.value = '200000';
+        input.dispatchEvent(new w.Event('input'));
+        assert.ok(doc.getElementById('imei-apply').disabled);
+        input.value = '90000';
+        input.dispatchEvent(new w.Event('input'));
+        assert.match(
+            doc.getElementById('imei-bulk-preview').textContent,
+            /1 máy sẽ bán dưới giá vốn/
+        );
+        w.closeDeviceBulk();
+        assert.equal(w.eval('imeiDraft.changes.size'), 0);
+        assert.equal(w.eval('imeiDraft.selected.size'), 1);
+        assert.equal(input.value, '');
+        w.editDevice('Y');
+        doc.querySelector('#imei-info [data-default]').click();
+        assert.equal(doc.getElementById('device-current-price').value, '200.000');
+        w.editDevice('Y');
+        assert.equal(doc.querySelector('[data-imei-sale-price="Y"]').value, '200.000');
+        assert.equal(w.eval('imeiDraft.changes.size'), 1);
+    } finally {
+        w.close();
+    }
+});
+
+test('warehouse IMEI modal applies one sale price to every in-stock IMEI', async () => {
+    const dom = browser(),
+        w = dom.window;
+    try {
+        const doc = w.document;
+        w.eval(`
+            window.commanded = null;
+            KVStore.command = async (cmd, payload) => {
+                window.commanded = { cmd, payload };
+                return { saved: true };
+            };
+            KVStore.user.role = 'admin';
+            KVStore.data.products = [{
+                id: 'P_BULK', code: 'P_BULK', name: 'Máy cũ kho',
+                branch: 'Kalo HCM', status: 'active', stock: 2, costPrice: 3000000,
+                price: 5000000, hasImei: true, imeis: ['BULK-1', 'BULK-2'],
+                imeiDetails: {
+                    'BULK-1': { salePrice: 5000000, condition: 'good' },
+                    'BULK-2': { salePrice: 6200000, condition: 'fair' }
+                }
+            }];
+        `);
+        w.viewProductImeis('P_BULK');
+        const wrap = doc.getElementById('prod-imeis-bulk-price-wrap');
+        assert.ok(wrap.classList.contains('hidden'));
+        w.toggleDeviceBulk();
+        assert.ok(!wrap.classList.contains('hidden'), 'phải hiện ô áp giá hàng loạt');
+        doc.getElementById('imei-scope').value = 'all';
+        doc.getElementById('imei-scope').dispatchEvent(new w.Event('change'));
+        assert.equal(doc.getElementById('imei-apply').disabled, true);
+        doc.getElementById('imei-overwrite').checked = true;
+        doc.getElementById('prod-imeis-bulk-price').value = '7500000';
+        doc.getElementById('prod-imeis-bulk-price').dispatchEvent(new w.Event('input'));
+        assert.equal(doc.getElementById('imei-apply').disabled, false);
+        await w.applyBulkImeiSalePrice();
+        await w.saveImeiDraft();
+        const sent = w.eval('window.commanded');
+        assert.equal(sent.cmd, 'catalogPatch');
+        const details = sent.payload.tables.products.upsert[0].imeiDetails;
+        assert.equal(details['BULK-1'].salePrice, 7500000);
+        assert.equal(details['BULK-2'].salePrice, 7500000);
+        // Giữ nguyên thông tin khác của từng máy.
+        assert.equal(details['BULK-1'].condition, 'good');
+        assert.equal(details['BULK-2'].condition, 'fair');
+    } finally {
+        dom.window.close();
+    }
+});
+
+test('product edit modal can push the new sale price to all in-stock IMEIs', async () => {
+    const dom = browser(),
+        w = dom.window;
+    try {
+        const doc = w.document;
+        w.eval(`
+            window.commanded = null;
+            KVStore.command = async (cmd, payload) => {
+                window.commanded = { cmd, payload };
+                return { saved: true };
+            };
+            KVStore.user.role = 'admin';
+            KVStore.data.products = [{
+                id: 'P_SYNC', code: 'P_SYNC', name: 'Máy cũ đồng bộ',
+                branch: 'Kalo HCM', status: 'active', stock: 2, costPrice: 3000000,
+                price: 5000000, hasImei: true, imeis: ['SYNC-1', 'SYNC-2'],
+                imeiDetails: {
+                    'SYNC-1': { salePrice: 5000000 },
+                    'SYNC-2': { salePrice: 6000000 }
+                }
+            }];
+        `);
+        w.openAddProductModal('P_SYNC');
+        const wrap = doc.getElementById('prod-sync-imei-price-wrap');
+        assert.ok(!wrap.classList.contains('hidden'), 'phải hiện tùy chọn đồng bộ giá IMEI');
+        doc.getElementById('prod-price').value = '7000000';
+        doc.getElementById('prod-sync-imei-price').checked = true;
+        await w.saveProductFromModal({ preventDefault() {} });
+        const sent = w.eval('window.commanded');
+        assert.equal(sent.cmd, 'catalogPatch');
+        const row = sent.payload.tables.products.upsert.find((r) => r.code === 'P_SYNC');
+        assert.ok(row, 'phải lưu sản phẩm P_SYNC');
+        assert.equal(row.imeiDetails['SYNC-1'].salePrice, 7000000);
+        assert.equal(row.imeiDetails['SYNC-2'].salePrice, 7000000);
+        assert.equal(row.price, 7000000);
+
+        // Không tích checkbox thì giữ nguyên giá riêng từng máy.
+        w.eval(`
+            window.commanded = null;
+            KVStore.data.products = [{
+                id: 'P_SYNC', code: 'P_SYNC', name: 'Máy cũ đồng bộ',
+                branch: 'Kalo HCM', status: 'active', stock: 2, costPrice: 3000000,
+                price: 5000000, hasImei: true, imeis: ['SYNC-1', 'SYNC-2'],
+                imeiDetails: { 'SYNC-1': { salePrice: 5000000 }, 'SYNC-2': { salePrice: 6000000 } }
+            }];
+        `);
+        w.openAddProductModal('P_SYNC');
+        assert.equal(doc.getElementById('prod-sync-imei-price').checked, false);
+        doc.getElementById('prod-price').value = '5500000';
+        await w.saveProductFromModal({ preventDefault() {} });
+        const sent2 = w.eval('window.commanded');
+        const row2 = sent2.payload.tables.products.upsert.find((r) => r.code === 'P_SYNC');
+        assert.equal(row2.imeiDetails['SYNC-1'].salePrice, 5000000);
+        assert.equal(row2.imeiDetails['SYNC-2'].salePrice, 6000000);
+    } finally {
+        dom.window.close();
+    }
+});
+
+test('import workspace can enter a sale price and per-IMEI sale price', () => {
+    const dom = browser(),
+        w = dom.window;
+    try {
+        const doc = w.document;
+        w.openCreateImportModal();
+        w.selectImportProduct('SP002');
+        const saleInput = doc.querySelector('#import-items-container [data-import-sale-price]');
+        assert.ok(saleInput, 'phải có ô Giá bán trong dòng nhập hàng');
+        saleInput.value = '199000';
+        saleInput.dispatchEvent(new w.Event('change'));
+        assert.equal(w.eval('currentImportItems[0].salePrice'), 199000);
+
+        w.selectImportProduct('SP001');
+        w.addImeisToItem('SP001', ['IMPORT-PRICE-1']);
+        const detailSelect = doc.querySelector('#import-items-container details select');
+        assert.ok(detailSelect, 'phần chi tiết IMEI phải được hiển thị');
+        const imeiSaleInput = doc.querySelector(
+            '#import-items-container [data-imei-sale-price], #import-items-container input[aria-label^="Giá bán IMEI"]'
+        );
+        assert.ok(imeiSaleInput, 'mỗi IMEI phải có ô giá bán riêng');
+        imeiSaleInput.value = '250000';
+        imeiSaleInput.dispatchEvent(new w.Event('change'));
+        assert.equal(
+            w.eval('currentImportItems[1].imeiDetails["IMPORT-PRICE-1"].salePrice'),
+            250000
+        );
+        // Giá dòng chỉ là mặc định: máy đã chỉnh riêng không bị ghi đè.
+        w.selectImportProduct('SP001');
+        w.addImeisToItem('SP001', ['IMPORT-PRICE-2']);
+        w.updateImportImeiSalePrice('SP001', 'IMPORT-PRICE-1', '410000');
+        w.updateImportItemSalePrice('SP001', '390000');
+        assert.equal(
+            w.eval('currentImportItems[1].imeiDetails["IMPORT-PRICE-1"].salePrice'),
+            410000
+        );
+        assert.equal(
+            w.eval('currentImportItems[1].imeiDetails["IMPORT-PRICE-2"].salePrice'),
+            390000
+        );
+        // Giá 0/trống bị từ chối, giữ nguyên giá cũ.
+        w.updateImportItemSalePrice('SP001', '');
+        w.updateImportImeiSalePrice('SP001', 'IMPORT-PRICE-1', '0');
+        assert.equal(w.eval('currentImportItems[1].salePrice'), 390000);
+        assert.equal(
+            w.eval('currentImportItems[1].imeiDetails["IMPORT-PRICE-1"].salePrice'),
+            410000
+        );
+    } finally {
+        dom.window.close();
+    }
+});
+
+test('warehouse price grid rejects an empty price and keeps other IMEIs unchanged', async () => {
+    const dom = browser(),
+        w = dom.window;
+    try {
+        const doc = w.document;
+        w.eval(`
+            window.commanded = null;
+            KVStore.command = async (cmd, payload) => {
+                window.commanded = { cmd, payload };
+                return { saved: true };
+            };
+            KVStore.user.role = 'admin';
+            KVStore.data.products = [{
+                id: 'P_EMPTY', code: 'P_EMPTY', name: 'Máy cũ kho',
+                branch: 'Kalo HCM', status: 'active', stock: 2, costPrice: 3000000,
+                price: 5000000, hasImei: true, imeis: ['EMPTY-1', 'EMPTY-2'],
+                imeiDetails: {
+                    'EMPTY-1': { salePrice: 5200000, condition: 'good' },
+                    'EMPTY-2': { salePrice: 6300000, condition: 'fair' }
+                }
+            }];
+        `);
+        w.viewProductImeis('P_EMPTY');
+        const inputs = doc.querySelectorAll('#prod-imeis-list [data-imei-sale-price]');
+        inputs[0].value = '';
+        inputs[0].dispatchEvent(new w.Event('input'));
+        assert.equal(doc.getElementById('imei-save').disabled, true);
+        assert.match(doc.getElementById('imei-price-status').textContent, /lớn hơn 0/);
+        await w.saveImeiDraft();
+        assert.equal(w.eval('window.commanded'), null, 'không được gửi giá rỗng/0');
+        // Bỏ trống rồi nhập lại đúng giá cũ -> không còn thay đổi, không cần lưu.
+        inputs[0].value = '5200000';
+        inputs[0].dispatchEvent(new w.Event('input'));
+        assert.equal(doc.getElementById('imei-save').disabled, true);
+        // Chỉ sửa máy thứ hai, máy đầu giữ nguyên giá riêng.
+        inputs[1].value = '6800000';
+        inputs[1].dispatchEvent(new w.Event('input'));
+        await w.saveImeiDraft();
+        const sent = w.eval('window.commanded');
+        assert.equal(sent.cmd, 'catalogPatch');
+        const details = sent.payload.tables.products.upsert[0].imeiDetails;
+        assert.equal(details['EMPTY-1'].salePrice, 5200000);
+        assert.equal(details['EMPTY-2'].salePrice, 6800000);
+        assert.equal(details['EMPTY-1'].condition, 'good');
+    } finally {
+        dom.window.close();
+    }
+});
+
+test('POS asks before using a changed stock price and keeps a cashier override', async () => {
+    const dom = browser(),
+        w = dom.window;
+    try {
+        const doc = w.document;
+        w.eval(`
+            window.commanded = null;
+            KVStore.command = async (cmd, payload) => {
+                window.commanded = { cmd, payload };
+                return { code: 'HD_IMEI_CHANGE', total: 13000000, items: payload.items };
+            };
+            KVStore.data.products = [{
+                id: 'P_CHG', code: 'P_CHG', name: 'Máy cũ đổi giá',
+                branch: 'Kalo HCM', status: 'active', stock: 2, costPrice: 5000000,
+                price: 10000000, hasImei: true, imeis: ['CHG-1', 'CHG-2'],
+                imeiDetails: { 'CHG-1': { salePrice: 10000000 }, 'CHG-2': { salePrice: 11000000 } }
+            }];
+            KVStore.user.role = 'admin';
+            state.currentView = 'pos';
+            state.posMode = 'counter';
+            state.posTabs[0].cart = [{
+                code: 'P_CHG', name: 'Máy cũ đổi giá', price: 10000000, listPrice: 10000000,
+                qty: 1, stock: 2, hasImei: true, selectedImeis: ['CHG-1'],
+                imeiPrices: { 'CHG-1': 10000000 }, expectedImeiPrices: { 'CHG-1': 10000000 }
+            }];
+        `);
+        // Giá kho đổi trong lúc giỏ đang mở.
+        w.eval("KVStore.data.products[0].imeiDetails['CHG-1'].salePrice = 12000000;");
+        const attempt = w.checkoutPos();
+        assert.ok(!doc.getElementById('action-dialog').classList.contains('hidden'));
+        assert.match(
+            doc.getElementById('action-dialog-message').textContent,
+            /CHG-1: 10\.000\.000 → 12\.000\.000/
+        );
+        doc.getElementById('action-dialog-form').dispatchEvent(new w.Event('submit'));
+        await attempt;
+        assert.equal(
+            w.eval('window.commanded'),
+            null,
+            'phải dừng để kiểm tra lại sau khi cập nhật'
+        );
+        assert.equal(w.eval("state.posTabs[0].cart[0].imeiPrices['CHG-1']"), 12000000);
+
+        // Đồng ý cập nhật rồi thanh toán lại theo giá mới.
+        w.setPosCustomerGiven(12000000);
+        w.handlePosTenderInput('12000000');
+        await w.checkoutPos();
+        const sent = w.eval('window.commanded');
+        assert.equal(sent.cmd, 'sale');
+        assert.deepEqual(JSON.parse(JSON.stringify(sent.payload.items[0].imeiPrices)), {
+            'CHG-1': 12000000
+        });
+        assert.deepEqual(JSON.parse(JSON.stringify(sent.payload.items[0].expectedImeiPrices)), {
+            'CHG-1': 12000000
+        });
+    } finally {
+        dom.window.close();
+    }
+});
+
+test('refresh renders only the current view; navigating to invoices renders fresh data', async () => {
     const dom = browser(),
         w = dom.window;
     try {
@@ -2288,6 +2937,88 @@ test('refresh renders only the current view; navigating to invoices renders fres
     }
 });
 
+test('management cards preserve sorting, selection, and expanded rows', () => {
+    const dom = browser(),
+        w = dom.window,
+        doc = w.document;
+    try {
+        w.showLoginScreen(false);
+        w.setupTableCheckboxes();
+        w.switchView('products');
+        const table = doc.querySelector('#products-tbody').closest('table');
+        const sort = table.querySelector('.records-sort');
+        assert.ok(sort);
+        // jsdom does not apply the mobile media query. Exercise the visible control.
+        sort.style.display = 'block';
+        sort.focus();
+        sort.value = '5:descending';
+        sort.dispatchEvent(new w.Event('change'));
+        assert.equal(
+            table.querySelector('#btn-sort-prod-price').closest('th').getAttribute('aria-sort'),
+            'descending'
+        );
+        assert.equal(doc.activeElement, sort);
+        const row = table.querySelector('tbody > tr.record');
+        assert.equal(row.cells[5].dataset.caption, 'Giá bán');
+        assert.equal(row.cells[6].dataset.caption, 'Tồn kho');
+        assert.ok(row.cells[2].classList.contains('record-title'));
+        row.querySelector('.record-check').click();
+        assert.ok(row.querySelector('input.kv-checkbox').checked);
+        assert.equal(table.querySelector('.expand-detail-row'), null);
+        table.querySelector('.records-select input').click();
+        assert.equal(
+            table.querySelectorAll('tbody input.kv-checkbox:checked').length,
+            table.querySelectorAll('tbody > tr.record').length
+        );
+        w.toggleProductRowDetail(row.dataset.exportKey);
+        assert.ok(table.querySelector('tbody > tr.expand-detail-row:not(.record)'));
+        assert.equal(table.querySelectorAll('.records-sort').length, 1);
+    } finally {
+        w.close();
+    }
+});
+
+test('empty purchase list distinguishes first use from filters and resets advanced criteria', () => {
+    const dom = browser(),
+        w = dom.window,
+        doc = w.document;
+    try {
+        w.showLoginScreen(false);
+        w.switchView('imports');
+        w.setupAdvancedSearchInputs();
+        w.setupSearchInputs();
+        const input = doc.getElementById('import-search-input');
+        const status = doc.getElementById('import-status-filter');
+        const date = doc.getElementById('import-date-filter');
+        w.applyAdvancedSearch('import-search-input', { product: 'NO-SUCH-PRODUCT' });
+        input.value = 'missing';
+        date.value = 'today';
+        status.value = 'imported';
+        w.renderImports();
+        const reset = doc.querySelector('#import-tbody .list-message button');
+        assert.equal(reset.textContent, 'Xóa bộ lọc');
+        reset.click();
+        assert.equal(input.value, '');
+        assert.equal(status.value, 'all');
+        assert.equal(date.value, 'all');
+        assert.equal(w.advancedSearchCount(input.id), 0);
+        assert.ok(doc.querySelector('#import-tbody .record'));
+        assert.equal(doc.activeElement, input);
+        w.eval('KVStore.data.imports = []');
+        w.renderImports();
+        assert.match(
+            doc.querySelector('#import-tbody .list-message').textContent,
+            /Chưa có phiếu nhập/
+        );
+        assert.match(
+            doc.querySelector('#import-tbody .list-message button').textContent,
+            /Nhập hàng/
+        );
+    } finally {
+        w.close();
+    }
+});
+
 test('invoice pages ignore out-of-order responses and show network errors without stale rows', async () => {
     const dom = browser(),
         w = dom.window;
@@ -2295,6 +3026,9 @@ test('invoice pages ignore out-of-order responses and show network errors withou
         const pending = [];
         w.fetch = (url) => new Promise((resolve) => pending.push({ url, resolve }));
         const first = w.renderInvoices();
+        const feedback = w.document.getElementById('invoice-feedback');
+        assert.equal(feedback.dataset.state, 'loading');
+        assert.ok(w.document.getElementById('invoice-export-btn').disabled);
         w.document.getElementById('invoice-search-input').value = 'new';
         const second = w.renderInvoices();
         const page = (code) => ({
@@ -2310,6 +3044,8 @@ test('invoice pages ignore out-of-order responses and show network errors withou
         await second;
         pending[0].resolve({ ok: true, json: async () => page('OLD') });
         await first;
+        assert.ok(feedback.hidden);
+        assert.equal(w.document.getElementById('invoice-export-btn').disabled, false);
         assert.ok(w.document.getElementById('invoice-tbody').textContent.includes('NEW'));
         assert.ok(!w.document.getElementById('invoice-tbody').textContent.includes('OLD'));
         assert.equal(w.document.getElementById('invoice-page-next').disabled, false);
@@ -2317,6 +3053,9 @@ test('invoice pages ignore out-of-order responses and show network errors withou
             throw new Error('offline');
         };
         await w.changeInvoicePage(1);
+        assert.equal(feedback.dataset.state, 'error');
+        assert.equal(feedback.querySelector('button').hidden, false);
+        assert.ok(w.document.getElementById('invoice-tbody').closest('table').hidden);
         assert.equal(w.document.getElementById('invoice-tbody').children.length, 0);
         assert.match(
             w.document.getElementById('invoices-total-count').textContent,
@@ -3457,7 +4196,7 @@ test('IMEI-level photos render in private warehouse lists and POS selector', () 
         // 1. Modal danh sách IMEI: mỗi máy có thumbnail + badge ảnh chung khi thiếu ảnh riêng.
         w.viewProductImeis('P_USED');
         const list = w.document.getElementById('prod-imeis-list');
-        const cards = list.querySelectorAll(':scope > div > div');
+        const cards = list.querySelectorAll('tbody tr');
         assert.equal(cards.length, 2);
         // Máy A dùng ảnh riêng.
         assert.equal(cards[0].querySelector('img').getAttribute('src'), '/uploads/imei-a-1.jpg');
@@ -3653,6 +4392,59 @@ test('catalog selection keeps sale-edited price when adding remaining IMEIs', ()
     }
 });
 
+test('API key form keeps filtered selections and distinguishes fixed grants from all future branches', async () => {
+    const dom = browser(),
+        w = dom.window,
+        doc = w.document;
+    try {
+        const byId = (id) => doc.getElementById(id);
+        w.eval(`window.issued=[];
+            KVStore.request=async (url, opts)=>{
+                if(opts?.method==='POST'){
+                    window.issued.push(JSON.parse(opts.body));
+                    return {token:{token:'test-only'}};
+                }
+                return {tokens:[{id:'one',name:'Fixed',status:'active',branches:KVStore.data.branches},
+                    {id:'two',name:'All',status:'active',allBranches:true}]};
+            }`);
+        w.openApiTokensModal();
+        w.toggleCreateTokenForm();
+        const boxes = [...doc.querySelectorAll('#key-branches input')];
+        assert.equal(boxes.length, 2);
+        byId('new-token-name').value = 'Fixed';
+        byId('key-select-current').click();
+        assert.equal(byId('key-all').checked, false);
+        assert.ok(boxes.every((b) => b.checked));
+        byId('key-clear').click();
+        assert.ok(boxes.every((b) => !b.checked));
+        boxes[0].click();
+        byId('key-search').value = 'ha noi';
+        byId('key-search').dispatchEvent(new w.Event('input'));
+        assert.ok(boxes[0].parentElement.hidden);
+        assert.equal(boxes[1].parentElement.hidden, false);
+        boxes[1].click();
+        assert.match(byId('key-count').textContent, /2\/2/);
+        await w.submitCreateApiToken();
+        assert.deepEqual(Array.from(w.issued[0].branchIds), ['CN01', 'CN02']);
+        assert.equal(w.issued[0].allBranches, undefined);
+        assert.match(byId('api-tokens-tbody').querySelector('summary').textContent, /2 chi nhánh/);
+        assert.match(byId('api-tokens-tbody').textContent, /Tất cả chi nhánh/);
+        w.toggleCreateTokenForm();
+        assert.equal(doc.querySelectorAll('#key-branches input:checked').length, 0);
+        byId('new-token-name').value = 'All';
+        byId('key-select-current').click();
+        byId('key-all').click();
+        assert.ok(byId('key-picked').hidden);
+        await w.submitCreateApiToken();
+        assert.equal(w.issued[1].allBranches, true);
+        assert.equal(w.issued[1].branchIds, undefined);
+        w.toggleCreateTokenForm();
+        assert.equal(byId('key-all').checked, false);
+    } finally {
+        w.close();
+    }
+});
+
 test('API tokens management modal opens from settings, validates form, renders tokens list and clipboard actions', async () => {
     const dom = browser(),
         w = dom.window;
@@ -3712,7 +4504,9 @@ test('API tokens management modal opens from settings, validates form, renders t
 
         // 4. Tạo token thành công
         doc.getElementById('new-token-name').value = 'CRM Chat Lead';
-        doc.getElementById('new-token-branch').selectedIndex = 1;
+        await w.submitCreateApiToken();
+        assert.match(doc.getElementById('new-token-error').textContent, /ít nhất một chi nhánh/);
+        doc.querySelector('#key-branches input').click();
         await w.submitCreateApiToken();
         assert.equal(doc.getElementById('new-token-banner').classList.contains('hidden'), false);
         assert.equal(

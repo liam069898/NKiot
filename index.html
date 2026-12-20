@@ -532,7 +532,7 @@
             #sidebar-toggle-btn:hover {
                 background: #e04f16;
             }
-            @media (min-width: 1024px) {
+            @media (min-width: 1200px) {
                 #sidebar-toggle-btn {
                     display: flex;
                 }
@@ -580,22 +580,27 @@
                     padding: 7px 11px;
                 }
             }
-            @media (max-width: 1023px) {
+            @media (width < 1200px) {
+                #mobile-sidebar-btn {display:flex}
+                #app-main-content {padding-left:0}
                 #app-sidebar {
                     position: fixed;
-                    top: 56px;
+                    top: var(--management-bar, 60px);
                     left: 0;
                     bottom: 0;
-                    width: 260px;
+                    width: min(282px, 88vw);
+                    visibility:hidden;
                     transform: translateX(-100%);
                     transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
                     box-shadow: 12px 0 32px rgba(9, 44, 76, 0.16);
                     z-index: 60;
                 }
                 body.mobile-sidebar-open #app-sidebar {
+                    visibility:visible;
                     transform: translateX(0);
                 }
                 #sidebar-backdrop {
+                    top:var(--management-bar, 60px);
                     display: none;
                 }
                 body.mobile-sidebar-open #sidebar-backdrop {
@@ -1210,7 +1215,7 @@
             }
             .import-row-main {
                 display: grid;
-                grid-template-columns: minmax(140px, 1fr) 88px 136px 124px 36px;
+                grid-template-columns: minmax(140px, 1fr) 72px 112px 112px 118px 34px;
                 gap: 12px;
                 align-items: end;
             }
@@ -1336,7 +1341,7 @@
             }
             .import-device-fields {
                 display: grid;
-                grid-template-columns: 180px minmax(0, 1fr);
+                grid-template-columns: 150px 160px minmax(0, 1fr);
                 gap: 10px;
             }
             .import-device-images {
@@ -1408,7 +1413,7 @@
                     padding: 14px 16px;
                 }
                 .import-row-main {
-                    grid-template-columns: 64px minmax(112px, 1.25fr) minmax(88px, 1fr) 34px;
+                    grid-template-columns: 60px minmax(84px, 1fr) minmax(84px, 1fr) minmax(84px, 1fr) 34px;
                     gap: 8px;
                 }
                 .import-row-name {
@@ -1806,6 +1811,252 @@
                 }
             }
         </style>
+        <style id="management-responsive">
+            /* Keep the same rows, controls and sorting state at all widths. */
+            #management-layout {
+                --management-bar: 60px;
+                --list-ink: #092c4c;
+                --list-muted: #526579;
+                --list-rule: #dce3e9;
+                --list-action: #a63d11;
+            }
+            #management-layout :is(button, input, select, [tabindex]):focus-visible {
+                outline: 2px solid #b44112 !important;
+                outline-offset: -2px;
+            }
+            #management-layout > header > div:first-child { flex: 1; }
+            #global-cmd-wrapper { flex-shrink: 1; min-width: 0; }
+            #header-user-name, #header-user-role, #header-logo-text {
+                max-width: 145px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+            }
+            #management-layout > header > div:first-child > button { flex-shrink: 0; }
+            #management-layout .glass-btn-primary:not(.is-income, .is-expense) {
+                background: var(--list-action) !important; color: white !important;
+            }
+            #management-layout .glass-btn-primary:not(.is-income, .is-expense):hover { filter: brightness(.91); }
+            .records-select > span, .records-sort, .pos-key-hints { display: none; }
+            .records[hidden], #invoice-feedback[hidden], .list-message button[hidden] { display: none !important; }
+            .records:has(> tbody > .list-empty) { min-width: 0; width: 100%; table-layout: fixed; }
+            .records:has(> tbody > .list-empty) > thead { display: none; }
+            .list-message {
+                display: flex; flex-direction: column; align-items: center; justify-content: center;
+                text-align: center; gap: 8px; padding: 32px 16px; color: var(--list-muted);
+                font-size: 13px; white-space: normal; overflow-wrap: anywhere;
+            }
+            .list-message strong { font-size: 15px; color: var(--list-ink); }
+            .list-message span:empty { display: none; }
+            .list-message button {
+                min-height: 44px; margin-top: 6px; border: 1px solid #edc0aa; color: var(--list-action);
+                padding: 8px 16px; background: #fff7f1; font-weight: 600; border-radius: 8px;
+            }
+            .list-message button:hover { background: #ffebdc; }
+            #invoice-feedback[data-state='loading']::after {
+                content: ''; width: min(100%, 580px); height: 110px;
+                background: repeating-linear-gradient(#edf1f5 0 22px, transparent 22px 40px);
+            }
+            .records-scroll { overscroll-behavior: contain; scroll-padding-block: 74px 12px; }
+            .records-scroll + div, .records-scroll + div > div { gap: 6px; flex-wrap: wrap; min-width: 0; }
+            .records-scroll + div { padding: 7px 12px; }
+            #app-main-content > main:not(#view-dashboard, #view-reports) > div:first-child {
+                flex-wrap: wrap; align-items: center; gap: 10px;
+            }
+            #app-main-content > main:not(#view-dashboard, #view-reports) > div:first-child > div {
+                flex-wrap: wrap; gap: 8px; min-width: 0; max-width: 100%;
+            }
+            #app-main-content > main:not(#view-dashboard, #view-reports, #view-delivery, #view-sharedWarehouse) > div:first-child > div:first-child {
+                flex: 1 1 410px;
+            }
+            #app-main-content > main:not(#view-dashboard, #view-reports) > div:first-child > div > * {
+                margin-inline-start: 0; max-width: 100%;
+            }
+            #app-main-content > main > div:first-child h1 { flex-shrink: 0; }
+            #app-main-content > main > div:first-child > div > .relative:has(input) { min-width: min(210px,100%); }
+            #view-sharedWarehouse > div:first-child, #view-delivery > div:first-child { flex-direction: column; }
+            #app-main-content > :is(#view-sharedWarehouse, #view-delivery) > div:first-child > div:first-child {
+                flex: none; width: 100%;
+            }
+            #app-main-content > :is(#view-sharedWarehouse, #view-delivery) > div:first-child > div:last-child { width: 100%; }
+            #app-main-content #view-delivery > div:first-child #delivery-open-pos-btn { margin-left: auto; }
+            #view-delivery .records .record-actions > div { flex-wrap:wrap; justify-content:flex-end; white-space:normal; }
+            #view-delivery .records .record-actions button { white-space:nowrap; }
+            #management-layout .records-scroll { scrollbar-width:thin; }
+            #management-layout .scroll-hint { color:var(--list-muted); font-size:12px; padding:6px 12px; background:#f7f9fb; border-bottom:1px solid var(--list-rule); }
+            #management-layout .scroll-hint[hidden] {display:none}
+            #delivery-status-cards > button > div:first-child { white-space: normal; overflow-wrap: anywhere; }
+            #product-stock-filter-chips, #view-invoices > div:nth-child(2) > div, #view-reports > div:first-child > div { min-width: 0; max-width: 100%; }
+            #product-stock-filter-chips button, #view-invoices > div:nth-child(2) button, .rep-tab-btn { flex-shrink: 0; white-space: nowrap; }
+            #view-reports > div:first-child > div:first-child { flex-wrap: wrap; }
+            #view-reports > div:first-child > div:first-child > div { min-width: 0; max-width: 100%; }
+            #dash-daily-kpis > button:first-child { background-color: #b44812; }
+            :is(#dash-daily-kpis, #dash-finance-kpi-row, #fund-kpis, #report-kpis) .tabular-nums {
+                white-space: normal; overflow-wrap: anywhere; text-overflow: clip; line-height: 1.25;
+            }
+            #dash-daily-kpis .items-baseline { flex-wrap: wrap; gap: 4px; }
+            @media (min-width: 1024px) {
+                .pos-key-hints { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; font-size: 12px; margin-top: 18px; }
+                .pos-key-hints kbd { border: 1px solid #dce3e9; background: white; border-radius: 4px; padding: 2px 4px; }
+            }
+            @media (width < 1200px) {
+                #app-sidebar nav { padding-top: 10px; }
+                #app-sidebar :is(.nav-btn, .sidebar-sub-btn) { min-height: 44px; }
+                #mobile-sidebar-btn, #dash-refresh-btn { min-width: 44px; min-height: 44px; }
+                #user-menu-wrapper > button > div:first-child { display: none; }
+                #management-layout > header :is(#top-branch-btn, #quick-create-btn, #pos-nav-btn, #header-notification-btn, #btn-header-settings, #user-menu-wrapper > button) {
+                    min-height: 44px; min-width: 44px; justify-content: center;
+                }
+                #view-reports > div:first-child > div:first-child > div:last-child { flex: 1 1 auto; }
+            }
+            @media (width < 960px) {
+                #quick-create-wrapper { display: none; }
+                #view-dashboard, #view-reports { overflow-y: auto; }
+                #dash-finance-kpi-row > div > div:last-child { flex-wrap: wrap; gap: 3px; }
+                #view-reports > div:first-child > div:first-child { flex-direction: column; align-items: stretch; }
+            }
+            @media (width < 768px) {
+                #management-layout { --management-bar: 56px; }
+                #management-layout > header { height: var(--management-bar); padding-inline: 8px; gap: 4px; }
+                #management-layout > header > div:first-child { flex:0 0 44px; }
+                #management-layout > header > div:last-child { gap: 4px; flex:1 1 0; min-width: 0; justify-content:flex-end; }
+                #management-layout > header > div:last-child > * { margin-left: 0; }
+                #management-layout #branch-dropdown-wrapper { min-width:0; flex:1 1 auto; }
+                #management-layout #top-branch-btn { width:100%; max-width:100%; justify-content:flex-start; }
+                #management-layout #top-branch-btn > svg { flex-shrink:0; }
+                #management-layout #pos-nav-btn { padding-inline:6px; }
+                #management-layout > header > div:first-child > button:not(#mobile-sidebar-btn) { display:none; }
+                #top-branch-btn { padding-inline: 6px; }
+                #top-branch-name { max-width: 100%; }
+                #branch-dropdown-menu, #header-notification-menu, #user-dropdown-menu {
+                    position: fixed; top: var(--management-bar); right: 8px; max-width: calc(100vw - 16px);
+                    max-height: calc(100dvh - 68px); overflow-y: auto;
+                }
+                #branch-dropdown-menu { left: 8px; right:auto; }
+                #app-main-content > main:not(#view-dashboard, #view-reports) {
+                    overflow-y:auto; overscroll-behavior:contain; padding:12px 10px 24px;
+                }
+                #app-main-content > main:not(#view-dashboard, #view-reports) > div:first-child {
+                    flex-direction:column; align-items:stretch; gap:8px;
+                }
+                #app-main-content > main:not(#view-dashboard, #view-reports) > div:first-child > div:first-child {
+                    flex:none; flex-direction:row; width:100%; align-items:center;
+                }
+                #app-main-content > main > div:first-child > div > .relative:has(input) { flex:1 1 100%; max-width:none; }
+                #app-main-content > main:not(#view-dashboard, #view-reports) > div:first-child > div:last-child {
+                    align-self:stretch; justify-content:flex-start; gap:8px;
+                }
+                #app-main-content > :is(#view-imports,#view-cashbook,#view-delivery) > div:first-child > div:last-child,
+                #view-invoices > div:nth-child(2) > div:last-child {
+                    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; width:100%;
+                }
+                #app-main-content > main > div:first-child :is(select, input:not([type=checkbox])) { min-width:0; max-width:100%; min-height:44px; font-size:16px; }
+                #app-main-content > main:not(#view-dashboard, #view-reports) > div:first-child > div:last-child > button,
+                #app-main-content #view-delivery > div:first-child #delivery-open-pos-btn { margin:0; flex:1 1 auto; justify-content:center; min-height:44px; padding-inline:9px; white-space:normal; }
+                #app-main-content #view-dashboard #dash-refresh-btn { width:44px; flex:none; }
+                #dashboard-bars-container,#dashboard-xaxis-container {gap:3px;padding-inline:0}
+                #dashboard-bars-container > div,#dashboard-xaxis-container > div {min-width:0}
+                #dashboard-xaxis-container > div:nth-child(even):not(:last-child) {visibility:hidden}
+                #dashboard-bars-container > div:nth-child(-n+3) > div:first-child {left:0;transform:none}
+                #dashboard-bars-container > div:nth-last-child(-n+4) > div:first-child {left:auto;right:0;transform:none}
+                #dash-period-pills { display:none; }
+                #dash-period-select {position:static;width:auto;height:44px;clip:auto;margin:0;padding:5px;border:1px solid var(--list-rule);border-radius:8px;white-space:normal;background:white;font-size:14px}
+                #view-dashboard :has(> #dash-period-pills) {max-width:100%}
+                #view-dashboard .glass-card {min-width:0}
+                #fund-kpis > div:last-child > div {display:grid;grid-template-columns:1fr;gap:2px;min-width:0}
+                #fund-kpis > div:last-child .tabular-nums {font-size:14px}
+                #view-transfers #transfer-status-filter, #cashbook-fund-filter { flex:1 1 136px; }
+                #view-sharedWarehouse :is(#shared-cat-filter,#shared-avail-filter) { flex:1; }
+                #view-sharedWarehouse > div:first-child > div:last-child > div { width:100%; overflow-x:auto; }
+                #view-sharedWarehouse [id^='shared-tab-'] { flex:auto; min-height:44px; }
+                #view-invoices > div:nth-child(2) :is(select,button), #product-stock-filter-chips button,
+                #view-reports > div:first-child button, #view-dashboard button, .records-scroll + div button { min-height:44px; }
+                #view-invoices > div:nth-child(2) select { width:100%; min-width:0; margin:0; }
+                #invoice-pagination-numbers { display:none; }
+                .records-scroll + div > span:last-child:not([id], [data-bulk-badge]) { display:none; }
+                #app-main-content > main > .glass-panel:has(.records-scroll, #invoice-tbody, #shared-products-tbody) {
+                    flex:none; min-height:0; background:transparent!important; border:0!important; box-shadow:none!important; overflow:visible;
+                }
+                .records-scroll, .overflow-auto:has(> table > #invoice-tbody) { flex:none; overflow:visible; }
+                .records:not([hidden]), .records > thead, .records > tbody, .records > tbody > tr:not(.record),
+                .records > tbody > tr:not(.record) > td { display:block; min-width:0; width:100%; max-width:100%; }
+                .records > thead { position:static!important; background:transparent!important; }
+                .records > thead > tr:first-child > th:not(:has(.records-select)) {display:none}
+                .records > thead > tr:first-child, .records > thead > tr:first-child > th:has(.records-select) {
+                    display:flex; align-items:center; justify-content:space-between; position:static!important;
+                    width:100%!important; padding:0!important; background:transparent!important; border:0!important; gap:6px;
+                }
+                .records-select {display:inline-flex; align-items:center; padding:0 6px; min-height:44px; gap:7px; cursor:pointer; }
+                .records-select > span {display:inline; font-size:12px; font-weight:500; color:var(--list-muted); }
+                #management-layout .records-sort {display:block; min-width:0; width:44%; border:1px solid var(--list-rule); background:#fff; border-radius:7px; min-height:44px; font-size:13px!important; padding:4px 6px; }
+                .records > thead > tr:not(:first-child) { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:6px 0; }
+                .records > thead > tr:not(:first-child) > th { display:block; position:static!important; padding:6px; white-space:normal!important; overflow-wrap:anywhere; text-align:right; }
+                .records > thead > tr:not(:first-child) > th:empty { display:none; }
+                #delivery-total-count { grid-column:1/-1; text-align:left; }
+                .records > thead > tr:not(:first-child) > th:before, .record > [data-caption]::before {
+                    display:block; font:500 12px/1.35 Inter, sans-serif; color:var(--list-muted); margin-bottom:2px; content:attr(data-caption);
+                }
+                #invoice-sum-total:before, #delivery-sum-product:before { content:'Tiền hàng'!important; }
+                #invoice-sum-discount:before {content:'Giảm giá'!important}
+                #invoice-sum-paid:before {content:'Đã trả'!important}
+                #delivery-sum-prepaid:before {content:'Trả trước'!important}
+                #delivery-sum-cod:before {content:'Thu hộ'!important}
+                .records > tbody > .record {
+                    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px 14px; align-items:start;
+                    margin:9px 0; background:white; border:1px solid var(--list-rule); border-radius:10px;
+                    padding:10px 12px; position:relative; font-size:14px; line-height:1.4;
+                }
+                .records > tbody > .record:has(input:checked), .records > tbody > .record[aria-expanded=true] { border-color:#c25a25; background:#fff9f5; }
+                .records .record > td { min-width:0; max-width:100%; padding:0; border:0; white-space:normal!important; overflow-wrap:anywhere; text-align:left; }
+                .record > :is(.record-title,.record-wide,.record-code,.record-actions) { grid-column:1/-1; }
+                .records .record > .record-title {grid-row:2;}
+                .records .record > .record-code {grid-row:1;}
+                .records .record > .record-actions:empty {display:none;}
+                .records .record > .record-actions button:only-child {width:100%}
+                .records .record > .record-actions button:only-child:not(:disabled) {font-weight:600}
+                .records .record > .record-check {cursor:pointer}
+                .records .record > .record-star button {min-width:44px}
+                .records .record > .record-code button {min-height:36px;min-width:30px}
+                .records .record .kv-checkbox {width:24px;height:24px}
+                #management-layout .record .record-actions button {font-size:13px}
+                #management-layout .record .record-actions button + button {margin-left:0}
+                .records .record > .record-code { color:var(--list-action); min-height:38px; display:flex; align-items:center; padding-left:34px; }
+                .record-code > div, .record-actions > div { display:flex; align-items:center; flex-wrap:wrap; gap:4px; max-width:100%; }
+                .records .record > .record-title {color:var(--list-ink);font-weight:650;font-size:15px;}
+                .records .record > .record-actions { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding-top:6px; border-top:1px solid #edf0f3; }
+                .records .record > .record-actions button { min-height:44px; margin:0; }
+                .records .record > .record-blank { display:none; }
+                .records .record > .record-check, .records .record > .record-star {position:absolute;top:7px;left:2px;width:44px;height:44px;display:grid;place-items:center;}
+                .records .record > .record-star {left:auto;right:4px;}
+                .record-star button {width:44px;height:44px;}
+                .record:has(.record-star) .record-code {padding-right:36px;}
+                .record .kv-badge {white-space:normal!important;}
+                .record button.row-expand-chevron {min-width:28px;min-height:36px;}
+                #delivery-tbody .record-code {padding-left:0;}
+                #delivery-tbody .record .truncate {max-width:100%;white-space:normal;}
+                .records > tbody > tr.expand-detail-row > td { padding:10px; overflow:auto; background:white; border:1px solid var(--list-rule); border-radius:8px; }
+                .records-scroll + div {padding:8px 0;}
+                .list-message {padding:28px 14px;background:white;border-radius:10px;}
+                :is(#dash-daily-kpis,#dash-finance-kpi-row,#fund-kpis,#report-kpis) {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+                :is(#dash-daily-kpis,#dash-finance-kpi-row,#fund-kpis,#report-kpis) > * {padding:11px;min-width:0;gap:6px;}
+                #dash-daily-kpis > button > div:first-child, #dash-finance-kpi-row > div > div:first-child > div:nth-child(2), #fund-kpis [aria-hidden=true] {display:none;}
+                :is(#dash-daily-kpis,#dash-finance-kpi-row,#fund-kpis,#report-kpis) .tabular-nums {font-size:clamp(14px,4vw,18px);}
+                #dash-finance-kpi-row > div > div:last-child {padding-top:4px;margin-top:3px;}
+                #fund-kpis > div > div {margin-left:0;}
+                #dash-alert-banner {gap:6px; padding:8px;}
+                #dash-alert-actions {flex-wrap:wrap;max-width:100%;}
+                #view-reports > div:first-child > div:first-child > div:last-child {width:100%;}
+                #view-reports #rep-date-filter {flex:1;}
+                #delivery-status-cards {grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;}
+                #delivery-status-cards > button {padding:6px;}
+            }
+            @media (max-width: 379px) {
+                #pos-nav-btn span {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;}
+                #pos-nav-btn svg {width:18px;height:18px;}
+                #pos-nav-btn {padding:0;}
+                #top-branch-btn > svg:first-child {display:none;}
+            }
+            @media (min-width: 768px) {
+                .records-scroll + div {min-height:40px;}
+            }
+        </style>
     </head>
     <body class="h-full w-full overflow-hidden flex flex-col text-[13px]">
         <!-- ========================================== -->
@@ -1820,6 +2071,8 @@
                 <div class="flex items-center gap-2 sm:gap-3 min-w-0">
                     <button
                         id="mobile-sidebar-btn"
+                        aria-expanded="false"
+                        aria-controls="app-sidebar"
                         type="button"
                         onclick="toggleMobileSidebar()"
                         class="lg:hidden w-8 h-8 rounded-[6px] bg-[#F7F7F7] hover:bg-[#EFEFEF] border border-[#E6EAED] text-[#212B36] flex items-center justify-center flex-shrink-0 transition"
@@ -3015,7 +3268,7 @@
                 </div>
 
                 <!-- Row 1: 4 Signature DreamsPOS Colored KPI Cards (Clickable Drill-down + Delta) -->
-                <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 w-full">
+                <div id="dash-daily-kpis" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 w-full">
                     <!-- KPI 1: Orange #FE9F43 -->
                     <button
                         type="button"
@@ -4086,8 +4339,8 @@
                                 id="product-search-input"
                                 oninput="renderProducts()"
                                 type="text"
-                                aria-label="Tìm kiếm sản phẩm theo mã hàng, tên sản phẩm, barcode"
-                                placeholder="Tìm theo mã hàng, tên sản phẩm, barcode..."
+                                aria-label="Tìm kiếm sản phẩm theo mã hàng, tên sản phẩm, barcode hoặc IMEI/Serial"
+                                placeholder="Tìm mã hàng, tên, barcode, IMEI/Serial…"
                                 class="w-full bg-white/80 backdrop-blur-sm border border-gray-200/90 rounded-xl py-1.5 pl-3 pr-8 text-[13px] focus:outline-none focus:bg-white focus:border-[#FE9F43] focus:ring-2 focus:ring-blue-500/15 shadow-xs transition-all"
                             />
                         </div>
@@ -4742,10 +4995,7 @@
                             </button>
                             <button
                                 id="shared-tab-partners"
-                                onclick="
-                                    setSharedTab('partners');
-                                    loadPartnerCatalog();
-                                "
+                                onclick="setSharedTab('partners')"
                                 class="px-2.5 py-1 rounded-lg text-gray-600 hover:text-gray-900 transition font-medium"
                             >
                                 Hàng đối tác
@@ -5012,6 +5262,10 @@
                             </thead>
                             <tbody id="invoice-tbody"></tbody>
                         </table>
+                        <div id="invoice-feedback" class="list-message" role="status" hidden>
+                            <strong></strong>
+                            <button type="button" hidden>Thử lại</button>
+                        </div>
                     </div>
                     <div
                         class="px-4 py-2 border-t border-gray-200/40 text-gray-500 text-[12px] flex justify-between items-center bg-white/40 backdrop-blur-sm flex-shrink-0"
@@ -5838,6 +6092,7 @@
                     </div>
                 </div>
                 <div
+                    id="fund-kpis"
                     class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-2.5 flex-shrink-0"
                 >
                     <div class="glass-card p-4 rounded-2xl flex items-center space-x-3.5">
@@ -6164,7 +6419,7 @@
                                         d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
                                     />
                                 </svg>
-                                <span>Xuất Excel</span>
+                                <span>Xuất CSV</span>
                             </button>
 
                             <button
@@ -6235,7 +6490,7 @@
                 </div>
 
                 <!-- 2. Dynamic Executive KPI Cards -->
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 flex-shrink-0">
+                <div id="report-kpis" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 flex-shrink-0">
                     <div
                         class="glass-card p-4 rounded-lg flex flex-col justify-between border border-slate-200"
                     >
@@ -9399,6 +9654,20 @@
                             Bật tính năng này nếu sản phẩm là điện thoại, máy móc... cần theo dõi
                             từng số IMEI/Serial riêng biệt khi nhập kho và xuất kho.
                         </p>
+                        <label
+                            id="prod-sync-imei-price-wrap"
+                            style="margin-left: 1.6rem"
+                            class="hidden mt-2 items-center space-x-2 cursor-pointer select-none"
+                        >
+                            <input
+                                id="prod-sync-imei-price"
+                                type="checkbox"
+                                class="w-4 h-4 text-[#E04F16] rounded border-gray-300 focus:ring-[#FE9F43]"
+                            />
+                            <span class="text-[12px] font-medium text-gray-700"
+                                >Áp dụng giá bán mới cho tất cả IMEI đang tồn kho</span
+                            >
+                        </label>
                     </div>
                     <div class="flex justify-end space-x-2.5 pt-4 border-t border-gray-100/80">
                         <button
@@ -9647,8 +9916,8 @@
                                 <div id="import-search-dropdown" class="hidden"></div>
                             </div>
                             <p class="import-hint">
-                                Giá gợi ý là giá vốn hiện tại. Kiểm tra lại theo chứng từ nhà cung
-                                cấp.
+                                Giá nhập gợi ý là giá vốn hiện tại; giá bán có thể sửa riêng
+                                từng IMEI. Kiểm tra lại theo chứng từ nhà cung cấp.
                             </p>
                             <div id="import-items-container"></div>
                         </main>
@@ -10178,80 +10447,325 @@
             </div>
         </div>
         <!-- 2.1 PRODUCT IN-STOCK IMEIS MODAL -->
-        <div
-            id="product-imeis-modal"
-            class="kv-modal hidden fixed inset-0 bg-black/40 backdrop-blur-md z-[130] flex items-center justify-center p-4"
-        >
-            <div
-                class="bg-white/95 backdrop-blur-2xl rounded-2xl shadow-2xl max-w-lg w-full p-5 sm:p-6 border border-white/80 max-h-[92vh] overflow-y-auto"
-            >
-                <div
-                    class="flex justify-between items-center mb-3 border-b border-gray-100/80 pb-2.5"
-                >
-                    <div>
-                        <h2 class="font-bold text-[16px] text-gray-900 tracking-tight">
-                            Danh sách IMEI tồn kho
-                        </h2>
-                        <p id="prod-imeis-sub" class="text-[12px] text-gray-500 font-medium"></p>
-                    </div>
-                    <button
-                        type="button"
-                        onclick="
-                            document.getElementById('product-imeis-modal').classList.add('hidden')
-                        "
-                        class="w-8 h-8 rounded-full bg-gray-100/80 hover:bg-gray-200/80 text-gray-500 hover:text-gray-800 flex items-center justify-center font-bold text-sm transition"
-                    >
-                        <svg
-                            class="w-4 h-4"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                        >
-                            <path d="M18 6L6 18M6 6l12 12" />
-                        </svg>
-                    </button>
-                </div>
-                <div class="space-y-3 text-[13px]">
-                    <div class="flex items-center justify-between">
-                        <input
-                            id="search-prod-imei"
-                            type="text"
-                            oninput="filterProductImeisList()"
-                            placeholder=" Tìm kiếm mã IMEI..."
-                            class="border border-gray-200/85 rounded-xl px-3 py-1.5 text-[12px] w-60 focus:outline-none focus:border-[#FE9F43]"
-                        />
-                        <button
-                            type="button"
-                            onclick="copyAllProductImeis()"
-                            class="text-[#E04F16] hover:underline font-semibold text-[12px]"
-                        >
-                            Sao chép tất cả
-                        </button>
-                    </div>
-                    <div
-                        id="prod-imeis-list"
-                        class="max-h-60 overflow-y-auto border border-gray-200/70 rounded-xl p-3 bg-gray-50/50 space-y-1.5"
-                    ></div>
-                    <div
-                        class="flex justify-between items-center pt-3 border-t border-gray-100/80 text-[12px] text-gray-500"
-                    >
-                        <span id="prod-imeis-count-text"></span>
-                        <button
-                            type="button"
-                            onclick="
-                                document
-                                    .getElementById('product-imeis-modal')
-                                    .classList.add('hidden')
-                            "
-                            class="glass-btn-secondary px-4 py-1.5 text-gray-700 hover:text-gray-900 rounded-xl font-medium text-[13px] transition"
-                        >
-                            Đóng
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </div>
+        <style>
+#product-imeis-modal{padding:12px;--ink:#092c4c;--soft:#516478;--rule:#dfe5eb;--accent:#b44112;--link:#1d4ed8}
+.imei-editor{position:relative;display:flex;flex-direction:column;background:#fff;color:var(--ink);width:min(1150px,100%);height:min(900px,95dvh);border-radius:14px;overflow:hidden;font-size:13px;font-variant-numeric:tabular-nums;box-shadow:0 12px 40px #092c4c24}
+.imei-editor [hidden],.imei-editor .hidden{display:none!important}
+.imei-editor fieldset{margin:0;padding:0;border:0;min-width:0}
+.imei-editor button,.imei-editor select,.imei-editor summary{cursor:pointer}
+.imei-editor button{min-height:32px;padding:4px 9px;border-radius:6px;color:var(--link);font-weight:600;white-space:nowrap}
+.imei-editor button:hover:not(:disabled),.imei-editor summary:hover{background:#edf4ff}
+.imei-editor button:disabled{opacity:.55;cursor:not-allowed}
+.imei-editor :focus-visible{outline:2px solid #b44112;outline-offset:1px}
+.imei-editor :is(input:not([type=checkbox]),textarea,select){min-width:0;max-width:100%;padding:7px 10px;border:1px solid #c8d3dd;background:white;border-radius:7px;color:var(--ink);font:inherit}
+.imei-editor :is(input,textarea)::placeholder{color:#69788a}
+.imei-editor input[type=checkbox]{width:18px;height:18px;accent-color:var(--link);cursor:pointer}
+.imei-editor [readonly]{background:#f3f5f7!important;cursor:not-allowed}
+.imei-price-link:not(.hidden){display:inline-flex;align-items:center;padding:7px 12px;border:1px solid #efc7b4;border-radius:7px;background:white;font-size:12px;font-weight:600;color:#96340d;white-space:nowrap}
+.imei-price-link:hover,.imei-price-link:focus-visible{background:#fff1e8}
+#prod-detail-imei-selection{font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.device-pos-text{font-size:12px;line-height:1.45;overflow-wrap:anywhere;white-space:pre-line;color:#455668}
+.unit-head,.unit-toolbar,.unit-count,.unit-status,.imei-footer,#imei-summary,#imei-copies,#imei-filters,#imei-branch-choice:not(.hidden){display:flex;align-items:center;gap:8px;flex-shrink:0;padding:0 20px}
+.unit-head{padding-block:12px;border-bottom:1px solid var(--rule);gap:12px}
+.unit-head div{flex:1;min-width:0}
+.unit-head h2{font-size:12px;color:var(--soft);font-weight:500}
+.unit-head strong{display:block;font-size:18px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.unit-head p,#imei-summary{font-size:12px;color:var(--soft)}
+#imei-cover{width:50px;height:50px;border-radius:8px;object-fit:contain;border:1px solid var(--rule)}
+.imei-editor .unit-x{font-size:22px;color:var(--soft);width:36px}
+#imei-editor-fields{flex:1;display:flex;flex-direction:column;min-height:0;position:relative}
+#imei-summary{justify-content:space-between;padding-top:8px}
+#imei-summary button{font-weight:500;text-align:left;padding-block:0}
+#imei-summary strong{display:block;color:var(--ink);font-size:14px;font-weight:650}
+#imei-summary button strong{color:inherit}
+@media(min-width:901px) and (min-height:651px){#imei-summary[hidden]{display:flex!important}#imei-summary-toggle{display:none}}
+#imei-branch-choice:not(.hidden){padding-top:6px}
+.unit-toolbar{padding-top:10px}
+.unit-toolbar button,#imei-copies button,.unit-toolbar select,#imei-apply{border:1px solid #c8d3dd;color:#334b60;min-height:36px}
+#search-prod-imei{flex:1;min-width:0}
+#imei-bulk-toggle{color:var(--link);border-color:#b9cef9}
+.unit-count{font-size:12px;color:var(--soft);min-height:30px;flex-wrap:wrap;gap:2px 6px}
+.unit-count button{min-height:26px;padding:2px 4px}
+#imei-low{color:#92400e}
+#imei-rights{margin-left:auto}
+#imei-filters,#imei-copies{flex-wrap:wrap;background:#f6f8fa;padding-block:6px;margin-top:6px}
+#imei-filters select{flex:1}
+#imei-copies{justify-content:flex-end}
+
+#prod-imeis-list{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;border-block:1px solid var(--rule);scroll-padding:44px 0 8px}
+#prod-imeis-list table{width:100%;table-layout:fixed;text-align:left;font-size:13px}
+#prod-imeis-list th{position:sticky;top:0;background:#f4f7fa;color:var(--soft);z-index:1;font-size:12px}
+#prod-imeis-list :is(td,th){padding:5px 7px;vertical-align:middle;border-bottom:1px solid #e8edf2;overflow-wrap:anywhere}
+#prod-imeis-list :is(.device-row,thead tr)>:first-child{width:50px;text-align:center;padding:0}
+#prod-imeis-list :is(.device-row,thead tr)>:nth-child(2){width:60px}
+#prod-imeis-list :is(.device-row,thead tr)>:nth-child(4){width:34%}
+#prod-imeis-list :is(.device-row,thead tr)>:nth-child(5){width:200px;text-align:right}
+#prod-imeis-list label.unit-select{display:inline-flex;width:40px;height:38px;align-items:center;justify-content:center;cursor:pointer}
+.imei-editor .unit-price [data-imei-sale-price]{width:154px;text-align:right;font-size:14px;font-weight:650;padding-block:5px}
+.imei-editor [aria-invalid=true]{border-color:#b91c1c!important}
+#prod-imeis-list .device-row[data-edited=true]{background:#fffaed}
+#prod-imeis-list tr:has(.unit-select input:checked){box-shadow:inset 3px 0 #2563eb;background:#eff6ff}
+#prod-imeis-list tr[data-edited=true] [data-photo-count]::before{content:'Chưa lưu · ';color:#92400e;font-weight:600}
+#prod-imeis-list [data-description]{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line;color:var(--soft)}
+#prod-imeis-list .device-row{cursor:pointer}
+#prod-imeis-list .device-row[data-open=false][data-edited=false]:not(:has(input:checked)):hover{background:#f5f8fc}
+#prod-imeis-list .device-row td:first-child{cursor:default}
+#prod-imeis-list small{font-size:12px;color:var(--soft)}
+.imei-editor [data-warning]:not(:empty){display:block;color:#b91c1c}
+.imei-editor [data-source][data-own=true]{color:var(--link)}
+.imei-editor [data-default]{font-size:12px;min-height:24px;padding:1px 5px}
+.unit-price-foot{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:0 4px}
+.device-serial{display:flex;align-items:center;gap:3px}
+.imei-editor .device-serial [data-serial-link]{font:600 13px monospace;overflow-wrap:anywhere;white-space:normal;min-width:0;color:var(--ink);padding:0;text-align:left}
+.device-row:hover [data-serial-link],.device-row [data-serial-link]:focus-visible{text-decoration:underline;text-underline-offset:3px}
+.imei-editor [data-copy]{color:var(--soft);min-width:32px;padding:5px}
+.device-empty{padding:32px;text-align:center}
+.imei-editor .device-thumb{width:44px;height:44px;border:1px solid var(--rule);border-radius:7px;background:#f7f9fb;overflow:hidden;font-size:20px;padding:0}
+.device-thumb img{width:100%;height:100%;object-fit:cover}
+.unit-status{font-size:12px;flex-wrap:wrap;gap:2px 8px;color:#92400e;overflow-wrap:anywhere;max-height:14dvh;overflow:auto}
+.unit-status:has(:not(:empty):not([hidden])){padding-block:5px}
+#imei-transaction[data-kind=success]{color:#047857}
+#imei-transaction[data-kind=error],#imei-transaction[data-kind=pending],.unit-status:has(#imei-error-link:not([hidden])){color:#b91c1c}
+.imei-footer{border-top:1px solid var(--rule);padding-block:9px}
+.imei-footer button{min-height:38px;color:#475569}
+.imei-footer button:first-child{margin-right:auto}
+#imei-reset{color:#b91c1c}
+#imei-save{background:#b44112;color:white;padding-inline:16px}
+#imei-save:hover:not(:disabled){background:#96340d}
+#action-dialog-message{max-height:40dvh;overflow:auto;overflow-wrap:anywhere}
+
+.device-panel-top,.device-media-head,.device-actions,.device-media-buttons{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.device-panel-top{position:sticky;top:0;background:#f7f9fc;z-index:1;padding:6px 0;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
+.device-panel-top strong{flex:1;min-width:0}
+.device-form{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.device-form section{min-width:0}
+.device-form label{display:block;font-size:12px;font-weight:600;margin:8px 0}
+.device-panel .device-form label :is(input,textarea,select){display:block;font-weight:400;margin:4px 0;width:100%;resize:vertical;font-size:13px}
+.device-form label small{font-weight:400}
+.device-form label output{float:right;color:#566577}
+.device-panel video{width:100%;max-height:160px;background:#10293f;border-radius:6px}
+.device-media-buttons{justify-content:flex-start}
+.device-gallery{display:flex;gap:8px;overflow:auto;align-items:flex-start;min-height:74px;color:#516478;font-size:12px;padding:6px;border:1px dashed #b6c4d2;border-radius:8px}
+.device-gallery.over{background:#e9f2ff;border-color:#1d4ed8}
+.device-gallery>div{flex:0 0 124px;border-radius:7px;overflow:hidden;border:1px solid var(--rule);background:white}
+.device-gallery details>div{display:flex;flex-wrap:wrap;justify-content:center}
+.device-gallery summary{padding:7px;text-align:center;color:#20486a;font-weight:600}
+.imei-editor .device-gallery button{min-width:36px;font-size:12px;padding:3px}
+.imei-editor .device-gallery [data-preview],.device-gallery img{width:100%;height:90px;object-fit:contain;display:block;padding:0}
+.imei-editor [data-delete],.imei-editor [data-undo],.imei-editor [data-failed]{color:#b91c1c}
+.imei-editor [data-media-status]{color:#475569}
+.imei-editor [data-done]{display:none}
+.device-actions{margin-top:8px}
+.imei-editor [data-shoot]{display:none}
+.device-row{scroll-margin-top:6px}
+#imei-filters,#imei-copies{max-height:26dvh;overflow:auto}
+#imei-filters select{min-width:118px}
+@media (max-width:900px),(max-height:650px){
+ #product-imeis-modal{padding:0!important}
+ .imei-editor{border-radius:0;height:100dvh;max-height:100dvh;width:100%;padding-bottom:env(safe-area-inset-bottom)}
+ .unit-head,.unit-toolbar,.unit-count,.unit-status,.imei-footer,#imei-summary,#imei-copies,#imei-filters,#imei-branch-choice:not(.hidden){padding-inline:12px;gap:5px}
+ #imei-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+ #imei-summary>div:nth-child(3){grid-column:span 2;grid-row:2}
+ .unit-head{padding-block:7px}.unit-head strong{font-size:15px}
+ .unit-head h2{font-size:11px}
+ #imei-cover{width:38px;height:38px}
+ .imei-editor button,.imei-editor :is(input:not([type=checkbox]),select){min-height:44px}
+ .imei-editor :is(input:not([type=checkbox]),textarea,select),.device-panel .device-form label :is(input,textarea,select),#prod-imeis-list [data-imei-sale-price]{font-size:16px}
+ .imei-editor [data-shoot]{display:inline-flex;align-items:center}
+ .unit-toolbar{padding-top:6px}
+ #prod-imeis-list [data-copy],#prod-imeis-list label.unit-select,.imei-editor .unit-x{width:44px;height:44px}
+ .unit-status{font-size:12px}
+ .imei-footer{padding-block:6px}
+ #prod-imeis-list :is(.device-row,thead tr)>:nth-child(5){width:170px}
+ .imei-editor [data-default]{min-height:32px}
+ .device-gallery>div{flex-basis:138px}
+ .device-gallery summary{min-height:44px;padding-block:12px}
+}
+
+@media(max-width:767px){
+ .unit-head h2,#imei-cover{display:none}
+ .unit-head strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere}
+ .unit-head p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .unit-head button{padding-inline:5px;font-size:12px}
+ #imei-summary-toggle{font-size:0}
+ #imei-summary-toggle:after{font-size:12px;content:'Chi tiết'}
+ .unit-toolbar{display:grid;grid-template-columns:auto minmax(0,1fr) 44px}
+ #search-prod-imei{grid-column:1/-1;width:100%;font-size:16px}
+ #imei-sort{grid-column:2;grid-row:2;width:100%}
+ #imei-bulk-toggle{grid-row:3;grid-column:1/-1}
+ #imei-copies-toggle{grid-row:2;grid-column:3}
+ #imei-filters:not([hidden]){display:grid;grid-template-columns:1fr 1fr;max-height:min(38dvh,250px)}
+ .unit-count{min-height:28px;line-height:1.3}
+ .unit-count button{min-height:32px}
+ #prod-imeis-list :is(table,tbody){display:block}
+ #prod-imeis-list thead{display:block;position:sticky;top:0;z-index:2;background:#f5f8fb}
+ #prod-imeis-list thead tr{display:flex;align-items:center}
+ #prod-imeis-list th:not(:first-child):not(:nth-child(3)){display:none}
+ #prod-imeis-list th:nth-child(3)::before{content:'Chọn kết quả lọc · '}
+ #prod-imeis-list tr.device-row{display:grid;grid-template-columns:44px 48px minmax(0,1fr);align-items:center;border-bottom:1px solid var(--rule);padding:4px 8px;gap:1px}
+ #prod-imeis-list .device-row td:nth-child(n){display:block;width:auto;border:0;padding:0;text-align:left}
+ #prod-imeis-list .device-row td:nth-child(3){grid-column:3/-1;min-width:0}
+ #prod-imeis-list .device-row td:nth-child(4){grid-column:3/-1;min-width:0;font-size:12px}
+ #prod-imeis-list .device-row td:nth-child(5){grid-column:1/-1;padding:4px 0 0 6px}
+ .device-serial [data-serial-link]{flex:1}
+ .unit-price-foot{justify-content:flex-start}
+ .device-form{grid-template-columns:1fr;gap:4px}
+ .imei-footer button,#imei-save{padding-inline:5px;font-size:12px}
+ .unit-status{line-height:1.25}
+ #imei-summary{grid-template-columns:1fr 1fr;font-size:11px}
+ #imei-summary strong{font-size:12px}
+ #imei-summary>div:nth-child(3){grid-column:span 2}
+}
+@media(max-height:550px){
+ .unit-head h2,.unit-head p,#imei-cover,.unit-count #prod-imeis-count-text{display:none}
+ .unit-head{padding-block:1px}.unit-count{min-height:0}
+ .unit-toolbar{padding-top:0}
+ #imei-summary,#imei-filters,#imei-copies{max-height:30dvh;overflow:auto}
+ .imei-footer{padding-block:2px}
+}
+
+.unit-workspace,.unit-inventory{display:flex;min-width:0;min-height:0;flex:1}
+.unit-inventory{flex-direction:column}
+.imei-editor #imei-rights{font-size:12px;color:#754007;max-width:38%;line-height:1.35}
+#imei-rights:empty{display:none}
+.imei-editor [data-warning]:not(:empty){font-size:12px}
+.unit-price-foot small{font-size:12px;color:var(--soft)}
+#prod-imeis-list .device-row[data-open=true]{background:#edf5ff;box-shadow:inset 3px 0 var(--link)}
+#prod-imeis-list .device-row[data-open=true] td:nth-child(5) strong{font-size:14px}
+#imei-info{background:#f7f9fc;border-left:1px solid var(--rule);width:400px;max-width:100%;padding:0 16px 16px;overflow:auto;overscroll-behavior:contain;scroll-padding-top:72px;overflow-wrap:anywhere}
+.device-panel-top small,.device-panel-top strong,.unit-history small{display:block}
+.device-panel-top strong{font-size:15px}
+.device-panel-top>div{flex:1;min-width:0}
+.device-panel-top small,.unit-history small{color:var(--soft);font-size:12px}
+.device-pricing{display:flex;align-items:baseline;gap:8px;justify-content:space-between;margin:12px 0;font-weight:600}
+.device-pricing .unit-price{flex:1;min-width:0;text-align:right;font-weight:400}
+#device-current-price{width:100%;font-size:17px}
+.device-media-head{margin-bottom:4px}
+.unit-history{border-top:1px solid var(--rule);margin-top:12px}
+.unit-history summary{font-weight:600;padding:12px 0;color:var(--link)}
+.unit-history p{padding:8px 0;border-bottom:1px solid var(--rule);font-size:12px}
+.unit-history small{margin-top:3px}
+#prod-imeis-bulk-price-wrap{width:min(456px,calc(100vw - 24px));max-height:92dvh;border:0;border-radius:14px;overflow:auto;overscroll-behavior:contain;margin:auto;padding:0;color:var(--ink);font:inherit}
+#prod-imeis-bulk-price-wrap::backdrop{background:rgba(9,34,56,.45)}
+#imei-bulk-form{padding:20px;overflow-wrap:anywhere}
+#imei-bulk-form h3{font-size:18px;font-weight:700}
+#imei-bulk-form p{color:var(--soft);margin-top:6px;line-height:1.5}
+#imei-bulk-form label{display:block;font-weight:600;margin:14px 0 6px}
+#imei-bulk-form :is(select,input:not([type=checkbox])){width:100%;min-height:42px}
+#imei-bulk-form #imei-overwrite-label{display:flex;align-items:center;gap:9px;color:#88420b;cursor:pointer;min-height:36px}
+#imei-overwrite{flex-shrink:0}
+#imei-bulk-preview{margin:12px 0 6px;background:#f1f5f9;padding:12px;border-radius:6px;line-height:1.6}
+#imei-bulk-preview strong{display:block;color:#a52a18}
+#imei-bulk-details summary{padding:8px 0;color:var(--link);font-weight:600}
+#imei-bulk-items{max-height:18dvh;overflow:auto;line-height:1.8}
+.bulk-actions{margin-top:16px;display:flex;justify-content:flex-end;gap:8px;align-items:center}
+#imei-apply{color:white;background:var(--accent);border:0;white-space:normal;padding:9px 14px}
+@media(min-width:1050px){
+ .unit-workspace:has(#imei-info:not([hidden])) .unit-toolbar{flex-wrap:wrap}
+ .unit-workspace:has(#imei-info:not([hidden])) #imei-summary{gap:6px;padding-inline:12px}
+ .unit-workspace:has(#imei-info:not([hidden])) #imei-summary strong{font-size:13px}
+ .unit-workspace:has(#imei-info:not([hidden])) #prod-imeis-list :is(td,th):nth-child(4){width:29%}
+ .unit-workspace:has(#imei-info:not([hidden])) #prod-imeis-list :is(td,th):nth-child(5){width:176px}
+}
+@media(max-width:1049px){
+ .imei-editor [data-done]{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px}
+ .imei-editor:has(#imei-info:not([hidden])) #imei-summary-toggle{display:none}
+ .unit-workspace:has(#imei-info:not([hidden])) .unit-inventory{display:none}
+ #imei-info{width:100%;border:0}
+}
+@media(min-width:768px) and (max-width:1049px){
+ .device-form{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+ .device-pricing .unit-price{max-width:260px}
+}
+@media(max-width:767px){
+ #product-imeis-modal .imei-editor{height:100dvh!important;max-height:100dvh!important;border-radius:0!important}
+ .imei-editor .unit-head{flex-wrap:wrap}
+ .imei-editor #imei-rights:not(:empty){order:5;max-width:none;width:100%}
+ #imei-info{padding-inline:12px}
+ #prod-imeis-list .device-row td:nth-child(4){width:auto}
+ #prod-imeis-list .device-row td:nth-child(-n+2){grid-row:1/3}
+ #prod-imeis-list .device-row td:first-child{grid-column:1}
+ #prod-imeis-list .device-row td:nth-child(2){grid-column:2}
+ #prod-imeis-list .device-row [data-photo-count]{display:none}
+ #prod-imeis-list .device-row [data-default]{min-height:44px}
+ #prod-imeis-list .device-row [data-copy]{min-width:44px}
+ #prod-imeis-list .device-row[data-edited=true] [data-photo-count],#prod-imeis-list .device-row[data-branch] [data-photo-count]{display:block}
+ #prod-imeis-list .device-row [data-description]{-webkit-line-clamp:1;min-width:0}
+ #prod-imeis-list .unit-price{display:flex;align-items:center;flex-wrap:wrap;gap:2px 6px}
+ #prod-imeis-list .unit-price input{width:136px}
+ .device-pricing .unit-price-foot{justify-content:flex-end}
+ #imei-bulk-form{padding:16px}
+ .imei-editor .unit-toolbar button,.imei-editor .unit-toolbar select,.imei-editor .imei-footer button,#imei-apply{min-height:44px}
+ .imei-editor .unit-toolbar > button:not(#imei-bulk-toggle){font-size:13px}
+ .imei-editor .unit-toolbar #imei-bulk-toggle{background:#f5f8ff}
+}
+@media(max-height:550px) and (max-width:767px){.unit-toolbar{display:flex;flex-wrap:wrap}.unit-toolbar #imei-sort{width:115px}.unit-toolbar #search-prod-imei{flex-basis:45%}}
+
+        </style>
+<div id="product-imeis-modal" role="dialog" aria-modal="true" aria-labelledby="imei-editor-title" class="kv-modal hidden fixed inset-0 bg-black/40 backdrop-blur-md z-[130] flex items-center justify-center p-4">
+ <div class="imei-editor">
+  <header class="unit-head">
+   <img id="imei-cover" alt="" hidden />
+   <div><h2 id="imei-editor-title">Thiết lập giá &amp; thông tin sản phẩm</h2><strong id="imei-product-name"></strong><p id="prod-imeis-sub"></p></div>
+   <span id="imei-rights" role="status"></span>
+   <button id="imei-summary-toggle" type="button" aria-controls="imei-summary" aria-expanded="false" onclick="devicePopover('summary')">Tổng quan</button>
+   <button type="button" class="unit-x" aria-label="Đóng bảng giá" onclick="closeModalWithCheck('product-imeis-modal')">×</button>
+  </header>
+  <fieldset id="imei-editor-fields">
+   <legend class="sr-only">Chỉnh thiết bị đang tồn</legend>
+   <div class="unit-workspace">
+   <div class="unit-inventory">
+   <label id="imei-branch-choice" class="hidden" for="imei-editor-branch">Kho trong bảng này <select id="imei-editor-branch"></select></label>
+   <div id="imei-summary" hidden>
+    <div>Giá vốn bình quân<strong id="imei-avg-cost"></strong></div>
+    <div>Giá chung<strong id="imei-common-price"></strong></div>
+    <div>Khoảng giá dự kiến<strong id="imei-summary-price"></strong></div>
+    <button type="button" onclick="quickDeviceFilter('price','own')">Giá riêng<strong id="imei-summary-private"></strong></button>
+    <button type="button" onclick="quickDeviceFilter('media','photo')">Ảnh riêng<strong id="imei-photos"></strong></button>
+   </div>
+   <div class="unit-toolbar">
+    <input id="search-prod-imei" type="search" aria-label="Tìm hoặc quét IMEI/Serial" oninput="filterProductImeisList()" placeholder="Tìm hoặc quét IMEI / Serial" />
+    <button id="imei-filter-toggle" aria-controls="imei-filters" aria-expanded="false" type="button" onclick="devicePopover('filters')">Bộ lọc</button>
+    <select id="imei-sort" aria-label="Sắp xếp máy" onchange="filterProductImeisList()"><option value="">Thứ tự kho</option><option value="asc">Giá tăng dần</option><option value="desc">Giá giảm dần</option><option value="serial">Serial A–Z</option></select>
+    <button id="imei-bulk-toggle" type="button" aria-haspopup="dialog" aria-controls="prod-imeis-bulk-price-wrap" onclick="toggleDeviceBulk()">Áp giá hàng loạt</button>
+    <button id="imei-copies-toggle" aria-expanded="false" aria-controls="imei-copies" type="button" aria-label="Thao tác khác" title="Thao tác khác" onclick="devicePopover('copies')">•••</button>
+   </div>
+   <div id="imei-copies" hidden><button type="button" onclick="copyDeviceSerials('selected')">Sao chép đã chọn</button><button type="button" onclick="copyDeviceSerials('filtered')">Sao chép kết quả lọc</button><button type="button" onclick="copyDeviceSerials('all')">Sao chép tất cả</button></div>
+   <div id="imei-filters" hidden>
+    <select id="imei-filter-price" aria-label="Nguồn giá"><option value="">Nguồn giá</option><option value="shared">Giá chung</option><option value="own">Giá riêng</option></select>
+    <select id="imei-filter-media" aria-label="Ảnh riêng"><option value="">Hình ảnh</option><option value="photo">Có ảnh riêng</option><option value="no-photo">Chưa có ảnh riêng</option></select>
+    <select id="imei-filter-text" aria-label="Mô tả riêng"><option value="">Mô tả</option><option value="text">Có mô tả riêng</option><option value="no-text">Chưa có mô tả riêng</option></select>
+    <select id="imei-filter-state" aria-label="Trạng thái"><option value="">Trạng thái</option><option value="dirty">Chưa lưu</option><option value="low">Dưới giá vốn</option><option value="error">Có lỗi</option></select>
+    <button type="button" onclick="clearDeviceFilters()">Xóa bộ lọc</button><button type="button" onclick="devicePopover('')">Xem kết quả</button>
+   </div>
+
+<div class="unit-count"><span id="prod-imeis-count-text"></span><button hidden id="imei-clear" type="button" onclick="clearDeviceFilters()">Xóa lọc</button><button hidden id="imei-low" type="button" onclick="quickDeviceFilter('state','low')"></button><button hidden id="imei-unselect" type="button" onclick="clearDeviceSelection()">Bỏ chọn</button></div>
+<div id="prod-imeis-list" tabindex="-1"></div>
+</div>
+<aside id="imei-info" class="device-panel" aria-label="Thông tin máy" hidden></aside>
+</div>
+<dialog id="prod-imeis-bulk-price-wrap" class="hidden" aria-labelledby="imei-bulk-title">
+ <form id="imei-bulk-form">
+  <h3 id="imei-bulk-title">Áp giá hàng loạt</h3>
+  <p id="imei-bulk-product"></p>
+  <label for="imei-scope">Phạm vi áp giá</label>
+  <select id="imei-scope"><option value="selected">Máy đã chọn</option><option value="filtered">Kết quả lọc</option><option value="all">Tất cả</option></select>
+  <label for="prod-imeis-bulk-price">Giá bán mới (đ)</label>
+  <input id="prod-imeis-bulk-price" type="text" inputmode="numeric" autocomplete="off" placeholder="Nhập giá mới" aria-describedby="imei-bulk-preview">
+  <label id="imei-overwrite-label" hidden><input type="checkbox" id="imei-overwrite"> <span>Ghi đè giá riêng hoặc vừa sửa (<span id="imei-overwrite-count"></span>)</span></label>
+  <div id="imei-bulk-preview" role="status"></div>
+  <details id="imei-bulk-details"><summary>Xem danh sách IMEI</summary><ul id="imei-bulk-items"></ul></details>
+  <p>Giá chỉ được ghi vào kho khi bấm <b>Lưu thay đổi</b>.</p>
+  <div class="bulk-actions"><button type="button" onclick="closeDeviceBulk()">Bỏ qua</button><button id="imei-apply" type="submit">Áp dụng vào bản nháp</button></div>
+ </form>
+</dialog>
+<div class="unit-status"><span id="imei-price-status" role="status"></span><button hidden id="imei-error-link" type="button" onclick="showDeviceError()">Xem lỗi</button><span role="alert" id="imei-transaction"></span><button hidden id="imei-reconcile" type="button" onclick="reconcileDevices()">Kiểm tra kết quả</button></div>
+<div class="imei-footer">
+ <button type="button" onclick="closeModalWithCheck('product-imeis-modal')">Đóng</button>
+ <button id="imei-reset" type="button" onclick="discardDevices()">Bỏ bản nháp</button>
+ <button id="imei-save" type="button" onclick="saveImeiDraft()">Lưu thay đổi</button>
+</div>
+</fieldset></div></div>
 
         <!-- 4.1 SALES RETURN MODAL (ĐỔI TRẢ HÀNG) -->
         <div
@@ -11176,6 +11690,44 @@
                                     Chuyển khoản
                                 </button>
                             </div>
+                        </div>
+
+                        <!-- Thời gian đổi hàng (chỉ hiện khi có quyền editTime) -->
+                        <div
+                            id="imex-time-field"
+                            class="hidden bg-white rounded-xl border border-gray-200/90 p-3.5 shadow-2xs space-y-2"
+                        >
+                            <div class="flex items-center justify-between gap-2">
+                                <label
+                                    for="imex-time-input"
+                                    class="block text-[12.5px] font-semibold text-gray-700"
+                                    >Thời gian đổi hàng</label
+                                >
+                                <button
+                                    id="imex-time-reset-btn"
+                                    type="button"
+                                    onclick="resetImportExchangeTime()"
+                                    class="hidden px-2 py-0.5 rounded-full text-[11px] font-medium bg-gray-100 hover:bg-violet-50 hover:text-violet-700 text-gray-600 border border-transparent hover:border-violet-200 transition"
+                                    title="Xóa thời gian tùy chỉnh để dùng giờ lưu phiếu"
+                                >
+                                    ↺ Mặc định
+                                </button>
+                            </div>
+                            <input
+                                id="imex-time-input"
+                                type="datetime-local"
+                                aria-describedby="imex-time-hint"
+                                oninput="updateImportExchangeTimeState()"
+                                onchange="updateImportExchangeTimeState()"
+                                class="w-full border border-gray-200/90 rounded-xl px-3 py-2 text-[12.5px] focus:outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/15 transition"
+                            />
+                            <p
+                                id="imex-time-hint"
+                                class="text-[11px] text-gray-400 font-medium"
+                                aria-live="polite"
+                            >
+                                Để trống sẽ lấy giờ thực tế lúc lưu phiếu.
+                            </p>
                         </div>
 
                         <!-- Reason + Quick Chips -->
@@ -15142,6 +15694,41 @@
             </div>
         </div>
 
+        <style>
+            #api-tokens-modal .key-fields {display:grid;grid-template-columns:2fr 1fr;gap:12px}
+            #api-tokens-modal :is(input,select) {min-width:0}
+            #api-tokens-modal :is(.key-fields, .key-fields > div, .key-scope) {min-width:0}
+            .key-scope {font-size:13px;color:#092c4c}
+            .key-scope legend {font-weight:650;margin-bottom:4px}
+            .key-scope label, .key-tools {display:flex;align-items:center;gap:8px;min-height:36px}
+            .key-scope label {cursor:pointer;overflow-wrap:anywhere}
+            .key-scope input:is([type=checkbox],[type=radio]) {width:17px;height:17px;flex-shrink:0;accent-color:#b44112;cursor:pointer}
+            .key-scope [hidden] {display:none!important}
+            #key-picked {border:1px solid #d5dee7;border-radius:8px;margin:3px 0 6px}
+            .key-tools {padding:4px 12px;color:#475569;font-size:12px;flex-wrap:wrap;border-bottom:1px solid #e2e8f0}
+            .key-tools button {color:#1d4ed8;font-weight:600;min-height:32px}
+            #key-count {margin-right:auto}
+            #key-search {width:100%;padding:8px 12px;border-bottom:1px solid #e2e8f0}
+            #key-branches {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));max-height:180px;overflow:auto;padding:5px 8px;gap:2px 10px}
+            #key-branches label {padding:4px 8px;border-radius:6px}
+            #key-branches label:hover {background:#f1f5f9}
+            #key-branches label:has(:checked) {background:#fff3e9;color:#92370e}
+            #key-branches small, .key-scope .scope-help {color:#526579;font-size:12px}
+            .key-scope .scope-help {margin-left:25px}
+            .key-scope :focus-visible {outline:2px solid #ae400e;outline-offset:1px}
+            #api-tokens-tbody details summary {cursor:pointer;color:#1d4ed8;white-space:nowrap}
+            #api-tokens-tbody details ul {min-width:140px;max-height:140px;overflow:auto;overflow-wrap:anywhere}
+            #api-tokens-modal #btn-submit-create-token {background:#a83d0e!important;color:white!important}
+            @media (max-width:640px) {
+                #api-tokens-modal .key-fields, #key-branches {grid-template-columns:minmax(0,1fr)}
+                #api-tokens-modal .key-scope label, #api-tokens-modal .key-scope button {min-height:44px}
+                #api-tokens-modal #create-token-form-card {padding:12px;overflow-wrap:anywhere}
+                #api-tokens-modal #api-tokens-modal-title {white-space:normal}
+                #api-tokens-modal .key-tools {gap:4px 12px;padding:4px 8px}
+                #key-count {width:100%}
+                #api-tokens-modal #new-token-banner {overflow-wrap:anywhere}
+            }
+        </style>
         <!-- Modal Kết nối Deplao & Cấp API Key Hàng Hóa (Chỉ đọc 1 chiều: Deplao -> NKiot) -->
         <div
             id="api-tokens-modal"
@@ -15266,11 +15853,11 @@
                         >
                             API Key chỉ cấp quyền
                             <strong>đọc thông tin hàng hóa và hình ảnh</strong> của
-                            <strong>chi nhánh đã chọn</strong>. Chỉ dán API Key vào phần cài đặt ứng
+                            <strong>các chi nhánh được cấp quyền</strong>. Chỉ dán API Key vào phần cài đặt ứng
                             dụng <strong>Kho hàng NKiot</strong> trên Deplao; thu hồi API Key sẽ
                             ngắt kết nối ngay lập tức.
                         </p>
-                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div class="key-fields">
                             <div>
                                 <label
                                     for="new-token-name"
@@ -15283,17 +15870,6 @@
                                     placeholder="VD: Kết nối Deplao Chi nhánh 1..."
                                     class="w-full border border-gray-200 rounded-lg px-2.5 py-1.5 text-[12.5px]"
                                 />
-                            </div>
-                            <div>
-                                <label
-                                    for="new-token-branch"
-                                    class="block text-[11.5px] font-semibold text-gray-700 mb-1"
-                                    >Phạm vi chi nhánh</label
-                                >
-                                <select
-                                    id="new-token-branch"
-                                    class="w-full border border-gray-200 rounded-lg px-2.5 py-1.5 text-[12.5px] bg-white"
-                                ></select>
                             </div>
                             <div>
                                 <label
@@ -15312,6 +15888,22 @@
                                 </select>
                             </div>
                         </div>
+                        <fieldset class="key-scope" aria-describedby="new-token-error">
+                            <legend>Phạm vi chi nhánh *</legend>
+                            <label><input type="radio" name="key-scope" id="key-selected" checked>Chọn chi nhánh cụ thể</label>
+                            <div id="key-picked">
+                                <div class="key-tools">
+                                    <span id="key-count" role="status"></span>
+                                    <button type="button" id="key-select-current">Chọn hết hiện có</button>
+                                    <button type="button" id="key-clear">Bỏ chọn</button>
+                                </div>
+                                <input id="key-search" type="search" placeholder="Tên hoặc mã chi nhánh" aria-label="Tìm theo tên hoặc mã chi nhánh">
+                                <div id="key-branches"></div>
+                                <p id="key-no-results" class="scope-help" hidden>Không tìm thấy chi nhánh.</p>
+                            </div>
+                            <label><input type="radio" name="key-scope" id="key-all" aria-describedby="key-all-help">Tất cả chi nhánh</label>
+                            <p id="key-all-help" class="scope-help">Bao gồm cả chi nhánh được tạo sau này trong cửa hàng này.</p>
+                        </fieldset>
                         <p
                             id="new-token-error"
                             role="alert"
@@ -15380,7 +15972,7 @@
                                 >
                                     <th class="py-2.5 px-3">Tên kết nối</th>
                                     <th class="py-2.5 px-3">Mã API Key</th>
-                                    <th class="py-2.5 px-3">Chi nhánh</th>
+                                    <th class="py-2.5 px-3">Phạm vi truy cập</th>
                                     <th class="py-2.5 px-3">Hạn dùng</th>
                                     <th class="py-2.5 px-3">Lần đọc cuối</th>
                                     <th class="py-2.5 px-3 text-center">Trạng thái</th>
@@ -15406,7 +15998,7 @@
                                 </div>
                                 <div class="text-gray-600">
                                     Sao chép <strong>Địa chỉ NKiot</strong> ở trên và bấm
-                                    <strong>+ Tạo API Key mới</strong> cho chi nhánh cần đồng bộ.
+                                    <strong>+ Tạo API Key mới</strong>, chọn một, nhiều hoặc tất cả chi nhánh cần đồng bộ.
                                 </div>
                             </div>
                             <div class="bg-white border border-gray-200/80 rounded-lg p-2.5">
@@ -15448,6 +16040,7 @@
                                 <strong>3. Hình ảnh hàng hóa:</strong>
                                 <span class="text-blue-700">GET /api/v1/open/media/:id</span>
                             </div>
+                            <div><strong>4. Chi nhánh được phép đọc:</strong> GET /api/v1/open/branches</div>
                         </div>
                     </div>
                 </div>

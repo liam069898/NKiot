@@ -416,6 +416,51 @@ const MIGRATIONS = [
             addColumn(db, 'exchanges', "nccCode TEXT DEFAULT ''");
             addColumn(db, 'exchanges', "supplierName TEXT DEFAULT ''");
         }
+    },
+    {
+        // Tính năng thu máy cũ (trade-in) đã được gỡ bỏ. Giữ slot version 18 để các database
+        // từng chạy bản thử nghiệm không bị lệch/đè số hiệu migration kế tiếp.
+        // Không tạo bảng và không xoá dữ liệu lịch sử (nếu có) trong database cũ.
+        version: 18,
+        name: 'trade_ins_removed',
+        up() {}
+    },
+    {
+        version: 19,
+        name: 'imei_price_history',
+        up(db) {
+            db.exec(`
+                CREATE TABLE IF NOT EXISTS imei_price_history (
+                    id INTEGER PRIMARY KEY, productId TEXT NOT NULL, branch TEXT NOT NULL,
+                    serial TEXT NOT NULL, oldPrice INTEGER NOT NULL, newPrice INTEGER NOT NULL,
+                    oldPrivate INTEGER NOT NULL, newPrivate INTEGER NOT NULL,
+                    changedBy TEXT NOT NULL, changedAt TEXT NOT NULL, requestId TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS imei_price_lookup
+                    ON imei_price_history(productId, branch, serial, id DESC);
+            `);
+        }
+    },
+    {
+        version: 20,
+        name: 'api_token_branch_scope',
+        up(db) {
+            addColumn(db, 'api_tokens', 'branchIds TEXT');
+            addColumn(db, 'api_tokens', 'allBranches INTEGER NOT NULL DEFAULT 0');
+            // Only a unique legacy name can become a fixed grant. Never promote
+            // old blank/ALL records to a dynamic grant, even on a later rename.
+            if (
+                db
+                    .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='branches'")
+                    .get()
+            ) {
+                db.exec(`UPDATE api_tokens SET branchIds = (
+                    SELECT json_array(min(b.id)) FROM branches b
+                    WHERE b.name = api_tokens.branch HAVING count(*) = 1
+                ) WHERE branchIds IS NULL AND allBranches = 0
+                    AND branch NOT IN ('', 'ALL', 'Toàn bộ chi nhánh')`);
+            }
+        }
     }
 ];
 

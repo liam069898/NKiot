@@ -1,5 +1,6 @@
 'use strict';
 const { requirePermission, allowedBranches } = require('./security');
+const { sharedDeviceDetails } = require('./media-validation');
 const { FALLBACK_BRANCH, RETAIL_CUSTOMER_CODE, generateCode } = require('./constants');
 const fail = (message, status = 422) => {
     throw Object.assign(new Error(message), { status });
@@ -174,6 +175,26 @@ function takeStock(p, qty, selected) {
     p.stock -= qty;
     return imeis;
 }
+function imeiSalePrice(product, serial) {
+    const raw = product?.imeiDetails?.[serial]?.salePrice;
+    return Number.isSafeInteger(raw) && raw >= 0 ? raw : amount(product?.price || 0, 'Giá bán');
+}
+function lineGrossTotal(item) {
+    return Number.isSafeInteger(item?.total) && item.total >= 0
+        ? item.total
+        : amount((Number(item?.qty) || 0) * (Number(item?.price) || 0));
+}
+function lineGrossForSerials(item, imeis, qty) {
+    if (Array.isArray(imeis) && imeis.length && item?.imeiPrices) {
+        return amount(
+            imeis.reduce(
+                (sum, serial) => sum + amount(item.imeiPrices[serial] ?? item.price ?? 0),
+                0
+            )
+        );
+    }
+    return amount((Number(qty) || 0) * (Number(item?.price) || 0));
+}
 function restoreStock(data, p, qty, imeis = [], receivingTransferId = null) {
     if (p.hasImei) {
         if (
@@ -227,20 +248,56 @@ function sale(data, user, input, options = {}) {
             fail('Giá bán đã thay đổi. Hãy cập nhật sản phẩm trong giỏ.', 409);
         if (p.status !== 'active') fail('Sản phẩm đã ngừng kinh doanh.');
         const qty = quantity(row.qty),
-            hasCustomPrice = row.salePrice !== undefined && row.salePrice !== p.price,
+            hasCustomPrice = row.salePrice !== undefined && !p.hasImei && row.salePrice !== p.price,
             price = hasCustomPrice ? amount(row.salePrice) : amount(p.price),
-            costPrice = amount(p.costPrice);
-        if (hasCustomPrice) requirePermission(user, 'posPrice');
+            costPrice = amount(p.costPrice),
+            selectedImeis = p.hasImei
+                ? Array.isArray(row.imeis)
+                    ? row.imeis
+                    : p.imeis.slice(0, qty)
+                : [];
+        if (hasCustomPrice || (p.hasImei && row.salePrice !== undefined))
+            requirePermission(user, 'posPrice');
+        if (p.hasImei && selectedImeis.length !== qty)
+            fail(`IMEI của ${p.code} không đủ hoặc không hợp lệ.`);
+        const imeiPrices = {};
+        if (p.hasImei) {
+            for (const serial of selectedImeis) {
+                const storedPrice = imeiSalePrice(p, serial);
+                if (
+                    row.expectedImeiPrices?.[serial] !== undefined &&
+                    row.expectedImeiPrices[serial] !== storedPrice
+                ) {
+                    fail(
+                        `Giá IMEI ${serial} đã đổi. Cập nhật dữ liệu và kiểm tra lại giỏ hàng.`,
+                        409
+                    );
+                }
+                const override = row.imeiPrices?.[serial] ?? row.salePrice;
+                if (override !== undefined) {
+                    if (amount(override, 'Giá bán IMEI') !== storedPrice)
+                        requirePermission(user, 'posPrice');
+                    imeiPrices[serial] = amount(override, 'Giá bán IMEI');
+                } else {
+                    imeiPrices[serial] = storedPrice;
+                }
+                if (!imeiPrices[serial]) fail(`Cần đặt giá bán lớn hơn 0 cho IMEI ${serial}.`);
+            }
+        }
+        const itemTotal = p.hasImei
+            ? amount(selectedImeis.reduce((sum, serial) => sum + imeiPrices[serial], 0))
+            : amount(price * qty);
         return {
             code: p.code,
             productId: p.id,
             name: p.name,
             qty,
-            price,
+            price: p.hasImei && selectedImeis.length ? Math.round(itemTotal / qty) : price,
             costPrice,
-            total: amount(price * qty),
+            total: itemTotal,
             hasImei: !!p.hasImei,
-            imeis: takeStock(p, qty, row.imeis),
+            imeis: takeStock(p, qty, selectedImeis),
+            ...(p.hasImei && selectedImeis.length ? { imeiPrices } : {}),
             note: typeof row.note === 'string' ? row.note.trim() : ''
         };
     });
@@ -292,34 +349,18 @@ function sale(data, user, input, options = {}) {
                 if (remainingPaid <= 0) break;
                 const alloc = Math.min(p.amount, remainingPaid);
                 if (alloc > 0) {
-                    finalPayments.push({
-                        amount: alloc,
-                        method: p.method,
-                        ...docTime
-                    });
+                    finalPayments.push({ amount: alloc, method: p.method, ...docTime });
                     remainingPaid -= alloc;
                 }
             }
         } else {
-            finalPayments = [
-                {
-                    amount: 0,
-                    method: rawPayments[0]?.method || 'cash',
-                    ...docTime
-                }
-            ];
+            finalPayments = [{ amount: 0, method: rawPayments[0]?.method || 'cash', ...docTime }];
         }
     } else {
         const given = amount(input.given ?? 0);
         paid = Math.min(given, total);
         const method = paymentMethod(input.paymentMethod || 'cash');
-        finalPayments = [
-            {
-                amount: paid,
-                method,
-                ...docTime
-            }
-        ];
+        finalPayments = [{ amount: paid, method, ...docTime }];
     }
 
     if (!cod && !exchange && retail && paid < total)
@@ -404,8 +445,8 @@ function previousReturns(data, inv) {
 }
 function lineNet(inv, item) {
     if (Number.isFinite(item.netTotal)) return item.netTotal;
-    const total = inv.items.reduce((s, i) => s + i.qty * i.price, 0);
-    return total ? ratio(amount(item.qty * item.price), inv.total, total, true) : 0;
+    const total = inv.items.reduce((s, i) => s + lineGrossTotal(i), 0);
+    return total ? ratio(lineGrossTotal(item), inv.total, total, true) : 0;
 }
 // `options.settleInCash = false`: không chi quỹ phần tiền hàng trả; caller (đổi hàng) cấn trừ
 // `slip.cashRefund` sang chứng từ thay thế. Chỉ gọi nội bộ, client không bật được cờ này.
@@ -470,17 +511,31 @@ function returnGoods(data, user, input, cancel = false, skipPermCheck = false, o
         }
         if (!Number.isSafeInteger(item.costPrice) || item.costPrice < 0)
             fail('Thiếu giá vốn lịch sử; cần đối soát trước khi hoàn kho.');
+        const selectedGross = lineGrossForSerials(item, imeis, qty);
         const restoredCost = averageCost(p.stock, p.costPrice, qty, item.costPrice);
         restoreStock(data, p, qty, imeis);
         p.costPrice = restoredCost;
         const net = lineNet(inv, item),
+            gross = lineGrossTotal(item),
             refund =
-                ratio(net, returned + qty, item.qty, true) - ratio(net, returned, item.qty, true);
+                item.imeiPrices && imeis.length
+                    ? gross
+                        ? ratio(net, selectedGross, gross, true)
+                        : 0
+                    : ratio(net, returned + qty, item.qty, true) -
+                      ratio(net, returned, item.qty, true);
         value += refund;
         return {
             ...item,
             qty,
             imeis,
+            ...(item.imeiPrices && imeis.length
+                ? {
+                      imeiPrices: Object.fromEntries(
+                          imeis.map((serial) => [serial, item.imeiPrices[serial] ?? item.price])
+                      )
+                  }
+                : {}),
             total: refund,
             netTotal: refund,
             costPrice: item.costPrice ?? null
@@ -598,9 +653,33 @@ function importGoods(data, user, input, options = {}) {
         const p = product(data, row.code, br),
             qty = quantity(row.qty),
             price = amount(row.price),
+            salePrice = amount(row.salePrice ?? p.price, 'Giá bán'),
             imeis = row.imeis || [],
             stockBefore = amount(p.stock, 'Tồn kho'),
-            costPriceBefore = amount(p.costPrice, 'Giá vốn');
+            costPriceBefore = amount(p.costPrice, 'Giá vốn'),
+            salePriceBefore = amount(p.price, 'Giá bán'),
+            imeiSalePricesBefore = {},
+            imeiSalePricesAfter = {};
+        const explicitImeiPrices = Object.values(row.imeiDetails || {}).some(
+            (detail) => detail && detail.salePrice !== undefined
+        );
+        const explicitSalePrice = row.salePrice !== undefined || explicitImeiPrices;
+        const requestedSerialPrice = (serial) =>
+            row.imeiDetails?.[serial]?.salePrice !== undefined
+                ? amount(row.imeiDetails[serial].salePrice, 'Giá bán IMEI')
+                : row.salePrice !== undefined
+                  ? salePrice
+                  : undefined;
+        // Chỉ đòi quyền sửa giá khi giá thực sự đổi; nhập hàng với giá mặc định thì không cần.
+        const managesImei = p.hasImei || row.hasImei;
+        const changesSalePrice = managesImei
+            ? imeis.some((serial) => {
+                  const next = requestedSerialPrice(serial);
+                  return next !== undefined && next !== imeiSalePrice(p, serial);
+              })
+            : row.salePrice !== undefined && salePrice !== p.price;
+        if (changesSalePrice) requirePermission(user, 'posPrice');
+        if (changesSalePrice && !salePrice && !managesImei) fail('Giá bán phải lớn hơn 0.');
         const importedSerials = new Set(p.hasImei || row.hasImei ? imeis : []);
         if (Object.keys(row.imeiDetails || {}).some((serial) => !importedSerials.has(serial)))
             fail('Chi tiết IMEI chỉ được chứa các máy thuộc dòng nhập hàng.');
@@ -619,8 +698,34 @@ function importGoods(data, user, input, options = {}) {
             imeis.forEach((im) => allImeis.add(im));
             p.hasImei = true;
             p.imeis = (p.imeis || []).concat(imeis);
-            if (row.imeiDetails && typeof row.imeiDetails === 'object') {
+            for (const serial of imeis) {
+                const oldDetail = p.imeiDetails?.[serial];
+                if (
+                    explicitSalePrice &&
+                    oldDetail &&
+                    Number.isSafeInteger(oldDetail.salePrice) &&
+                    oldDetail.salePrice >= 0
+                )
+                    imeiSalePricesBefore[serial] = oldDetail.salePrice;
+            }
+            if (row.imeiDetails && typeof row.imeiDetails === 'object')
                 p.imeiDetails = { ...(p.imeiDetails || {}), ...row.imeiDetails };
+            if (!p.imeiDetails || typeof p.imeiDetails !== 'object' || Array.isArray(p.imeiDetails))
+                p.imeiDetails = {};
+            for (const serial of imeis) {
+                const detail = p.imeiDetails?.[serial] || {};
+                const requestedPrice = row.imeiDetails?.[serial]?.salePrice;
+                const detailPrice =
+                    requestedPrice !== undefined
+                        ? amount(requestedPrice, 'Giá bán IMEI')
+                        : row.salePrice !== undefined
+                          ? salePrice
+                          : undefined;
+                if (detailPrice !== undefined) {
+                    if (!detailPrice) fail(`Giá bán IMEI ${serial} phải lớn hơn 0.`);
+                    p.imeiDetails[serial] = { ...detail, salePrice: detailPrice };
+                    imeiSalePricesAfter[serial] = detailPrice;
+                }
             }
             if (!p.images || !p.images.length) {
                 const firstWithImg = imeis.find((im) => p.imeiDetails?.[im]?.images?.length);
@@ -640,6 +745,8 @@ function importGoods(data, user, input, options = {}) {
             if (row.condition) p.condition = row.condition;
             if (row.conditionDetail) p.conditionDetail = row.conditionDetail;
         }
+        // Giá dòng IMEI chỉ là mặc định của lô mới, không định giá lại hàng tồn.
+        if (!p.hasImei) p.price = salePrice;
         p.costPrice = averageCost(p.stock, p.costPrice, qty, price);
         p.stock = amount(p.stock + qty, 'Tồn kho');
         return {
@@ -647,6 +754,14 @@ function importGoods(data, user, input, options = {}) {
             name: p.name,
             qty,
             price,
+            ...(explicitSalePrice
+                ? {
+                      salePrice,
+                      salePriceBefore,
+                      salePriceAfter: p.price,
+                      ...(imeis.length ? { imeiSalePricesBefore, imeiSalePricesAfter } : {})
+                  }
+                : {}),
             total: amount(qty * price),
             hasImei: p.hasImei,
             imeis,
@@ -673,7 +788,8 @@ function importGoods(data, user, input, options = {}) {
                   : input.paymentMethod
         );
     // Phiếu nhập và phiếu chi cùng một mốc thời gian để sổ quỹ khớp ngày nhập.
-    const docTime = documentTime(input, user);
+    // `options.time`: mốc đã xác thực do người gọi nội bộ (đổi hàng NCC) truyền vào.
+    const docTime = options.time || documentTime(input, user);
     const record = {
         id,
         code: id,
@@ -786,6 +902,15 @@ function cancelImport(data, user, input) {
             fail('Phiếu nhập cũ thiếu dữ liệu giá vốn; cần đối soát thủ công.', 409);
         if (p.stock !== row.stockAfter || p.costPrice !== row.costPriceAfter)
             fail('Tồn kho hoặc giá vốn đã thay đổi sau khi nhập; cần đối soát thủ công.', 409);
+        if (row.salePriceAfter !== undefined && Number(p.price) !== Number(row.salePriceAfter))
+            fail('Giá bán đã thay đổi sau khi nhập; cần đối soát thủ công.', 409);
+        if (row.imeiSalePricesAfter) {
+            for (const [serial, expected] of Object.entries(row.imeiSalePricesAfter)) {
+                const current = p.imeiDetails?.[serial]?.salePrice;
+                if (Number(current ?? p.price) !== Number(expected))
+                    fail('Giá bán IMEI đã thay đổi sau khi nhập; cần đối soát thủ công.', 409);
+            }
+        }
         if (p.stock < row.qty) {
             fail(
                 `Tồn kho "${p.name}" (${p.code}) không đủ để hủy phiếu nhập (hiện còn ${p.stock}, cần trừ ${row.qty}).`,
@@ -809,11 +934,20 @@ function cancelImport(data, user, input) {
         const p = product(data, row.code, br);
         p.stock = amount(row.stockBefore, 'Tồn kho');
         p.costPrice = amount(row.costPriceBefore, 'Giá vốn');
+        if (row.salePriceBefore !== undefined) p.price = amount(row.salePriceBefore, 'Giá bán');
         if (row.hasImei && Array.isArray(row.imeis) && row.imeis.length) {
             const toRemove = new Set(row.imeis);
             p.imeis = (p.imeis || []).filter((im) => !toRemove.has(im));
             if (p.imeiDetails && typeof p.imeiDetails === 'object') {
-                toRemove.forEach((im) => delete p.imeiDetails[im]);
+                for (const serial of toRemove) {
+                    const detail = p.imeiDetails[serial];
+                    const before = row.imeiSalePricesBefore?.[serial];
+                    if (detail && before !== undefined) {
+                        detail.salePrice = before;
+                    } else {
+                        delete p.imeiDetails[serial];
+                    }
+                }
             }
         }
     });
@@ -963,14 +1097,7 @@ function importReturn(data, user, input, options = {}) {
                 409
             );
         const p = product(data, item.code, br);
-        const imeis = checkReturnImeis({
-            item,
-            row,
-            qty,
-            p,
-            returnedSerials,
-            already
-        });
+        const imeis = checkReturnImeis({ item, row, qty, p, returnedSerials, already });
         // Phiếu nhập lưu giá nhập ở `price`; thiếu thì không tính được tiền hoàn.
         if (!Number.isSafeInteger(item.price) || item.price < 0)
             fail('Phiếu nhập thiếu giá nhập lịch sử; cần đối soát trước khi trả.');
@@ -1069,6 +1196,9 @@ function payDebt(data, user, input) {
     const documents = (supplier ? data.imports : data.invoices).filter(
         (i) =>
             i.status !== 'cancelled' &&
+            // Hóa đơn COD không cộng vào công nợ khách; tiền thu qua đối soát COD. Phân bổ thu nợ
+            // vào đây sẽ khiến hóa đơn nợ thật vẫn treo và COD bị thu thêm lần nữa khi đối soát.
+            (supplier || !i.cod) &&
             (supplier
                 ? i.supplierId === partner.id || i.nccCode === partner.code
                 : i.customerId === partner.id ||
@@ -1076,6 +1206,8 @@ function payDebt(data, user, input) {
                       i.phone === partner.phone &&
                       data.customers.filter((c) => c.phone === partner.phone).length === 1))
     );
+    // Dư nợ từng chứng từ; phiếu nhập trừ cả phần đã cấn qua trả hàng nhập. Dùng chung cho
+    // nợ đầu kỳ và vòng phân bổ để không trả thừa vào phiếu đã trả hàng.
     const outstanding = (doc) =>
         supplier
             ? importOutstandingDebt(data, doc)
@@ -1089,10 +1221,7 @@ function payDebt(data, user, input) {
         .filter((d) => allowed.includes(branchOf(d)))
         .slice()
         .reverse()) {
-        const debt = Math.max(
-                0,
-                (supplier ? doc.needPay : doc.total - (doc.returnedTotal || 0)) - doc.paid
-            ),
+        const debt = outstanding(doc),
             allocated = Math.min(rest, debt);
         if (!allocated) continue;
         doc.paid += allocated;
@@ -1346,11 +1475,7 @@ function syncSharedAvailability(data) {
         sp.conditionDetail = p.conditionDetail || '';
         sp.description = p.description || '';
         sp.imeis = stock > 0 && p.hasImei ? [...(p.imeis || [])] : [];
-        sp.imeiDetails = Object.fromEntries(
-            sp.imeis
-                .filter((serial) => Object.hasOwn(p.imeiDetails || {}, serial))
-                .map((serial) => [serial, p.imeiDetails[serial]])
-        );
+        sp.imeiDetails = sharedDeviceDetails({ imeis: sp.imeis, imeiDetails: p.imeiDetails });
         sp.lastSyncAt = new Date().toISOString();
     }
 }
@@ -1383,8 +1508,7 @@ function shareProduct(data, user, input) {
         existing.condition = p.condition || 'new';
         existing.conditionDetail = p.conditionDetail || '';
         existing.description = p.description || '';
-        existing.imeiDetails =
-            p.imeiDetails && typeof p.imeiDetails === 'object' ? p.imeiDetails : {};
+        existing.imeiDetails = sharedDeviceDetails(p);
         existing.lastSyncAt = new Date().toISOString();
         return existing;
     }
@@ -1422,7 +1546,7 @@ function shareProduct(data, user, input) {
         condition: p.condition || 'new',
         conditionDetail: p.conditionDetail || '',
         description: p.description || '',
-        imeiDetails: p.imeiDetails && typeof p.imeiDetails === 'object' ? p.imeiDetails : {},
+        imeiDetails: sharedDeviceDetails(p),
         sharedAt: ts.createdAt,
         lastSyncAt: ts.createdAt,
         status: 'active'
@@ -1623,6 +1747,7 @@ function deliveryOrder(data, user, input) {
             qty: item.qty,
             price: item.price,
             total: item.total,
+            ...(item.imeiPrices ? { imeiPrices: { ...item.imeiPrices } } : {}),
             imeis: Array.isArray(item.imeis) ? item.imeis : [],
             note: item.note || ''
         })),
@@ -1723,6 +1848,13 @@ function deliverySale(data, user, input) {
     for (const row of input.items) {
         const p = product(data, row.code, br);
         const qty = quantity(row.qty);
+        if (p.hasImei && Array.isArray(row.imeis)) {
+            estimatedSubtotal += row.imeis.reduce(
+                (sum, serial) => sum + amount(row.imeiPrices?.[serial] ?? imeiSalePrice(p, serial)),
+                0
+            );
+            continue;
+        }
         const unitPrice =
             row.salePrice !== undefined && row.salePrice !== p.price
                 ? amount(row.salePrice)
@@ -2260,7 +2392,7 @@ function exchangeImport(data, user, input) {
             paymentMethod: method,
             note: `Đổi hàng từ ${imp.code}`
         },
-        { deferDebt: true, time: input.time }
+        { deferDebt: true, time: docTime }
     );
 
     const returnValue = amount(ret.totalRefund);
@@ -2286,6 +2418,7 @@ function exchangeImport(data, user, input) {
             branch: br,
             importId: newImp.id,
             supplierId: supplier?.id,
+            time: docTime,
             note: `Chi thêm đổi hàng ${newImp.code} (từ ${imp.code})`
         });
     if (cashIn > 0)
@@ -2298,6 +2431,7 @@ function exchangeImport(data, user, input) {
             branch: br,
             importId: newImp.id,
             supplierId: supplier?.id,
+            time: docTime,
             note: `NCC hoàn thêm đổi hàng ${newImp.code} (từ ${imp.code})`
         });
 
@@ -2326,7 +2460,7 @@ function exchangeImport(data, user, input) {
         supplierId: supplier?.id || imp.supplierId || null,
         nccCode: imp.nccCode || '',
         supplierName: newImp.nccName || imp.nccName || '',
-        ...timestamp()
+        ...docTime
     };
     if (!Array.isArray(data.exchanges)) data.exchanges = [];
     data.exchanges.unshift(record);

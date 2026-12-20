@@ -147,6 +147,7 @@ async function initApp() {
     setupModalAccessibility();
     setupKeyboardShortcuts();
     setupTableCheckboxes();
+    setupTableScrollHints();
     setupAdvancedSearchInputs();
     setupSearchInputs();
     restoreDeliveryLabelSize();
@@ -520,6 +521,9 @@ function toggleSidebarCollapse(force) {
     const isCollapsed =
         typeof force === 'boolean' ? force : !document.body.classList.contains('mini-sidebar');
     document.body.classList.toggle('mini-sidebar', isCollapsed);
+    document
+        .getElementById('sidebar-toggle-btn')
+        ?.setAttribute('aria-expanded', String(!isCollapsed));
     document.body.classList.toggle('sidebar-just-collapsed', isCollapsed);
     try {
         if (typeof localStorage !== 'undefined') {
@@ -535,6 +539,14 @@ function toggleMobileSidebar(force) {
             ? force
             : !document.body.classList.contains('mobile-sidebar-open');
     document.body.classList.toggle('mobile-sidebar-open', isOpen);
+    const trigger = document.getElementById('mobile-sidebar-btn');
+    const sidebar = document.getElementById('app-sidebar');
+    trigger?.setAttribute('aria-expanded', String(isOpen));
+    trigger?.setAttribute('aria-label', isOpen ? 'Đóng menu điều hướng' : 'Mở menu điều hướng');
+    if (window.innerWidth >= 1200) return;
+    if (isOpen) {
+        sidebar?.querySelector('.nav-item-active:not(.hidden), .nav-btn:not(.hidden)')?.focus();
+    } else if (sidebar?.contains(document.activeElement)) trigger?.focus();
 }
 
 function toggleQuickCreateMenu(force) {
@@ -944,6 +956,30 @@ function setupNavigation() {
     } catch {}
     const sidebarEl = document.getElementById('app-sidebar');
     if (sidebarEl) {
+        document
+            .getElementById('sidebar-toggle-btn')
+            ?.setAttribute(
+                'aria-expanded',
+                String(!document.body.classList.contains('mini-sidebar'))
+            );
+        window
+            .matchMedia?.('(min-width: 1200px)')
+            .addEventListener?.('change', () => toggleMobileSidebar(false));
+        sidebarEl.addEventListener('keydown', (event) => {
+            if (event.key !== 'Tab' || !document.body.classList.contains('mobile-sidebar-open'))
+                return;
+            const links = [...sidebarEl.querySelectorAll('button:not(:disabled)')].filter(
+                (el) => el.getClientRects().length
+            );
+            if (!links.length) return;
+            if (event.shiftKey && event.target === links[0]) {
+                event.preventDefault();
+                links.at(-1).focus();
+            } else if (!event.shiftKey && event.target === links.at(-1)) {
+                event.preventDefault();
+                links[0].focus();
+            }
+        });
         sidebarEl.addEventListener('mouseleave', () => {
             document.body?.classList.remove('sidebar-just-collapsed');
         });
@@ -958,16 +994,8 @@ function setupNavigation() {
 
     // Sidebar accordion groups (#nav-products & #nav-imports)
     const sidebarAccordions = [
-        {
-            buttonId: 'nav-products',
-            menuId: 'hanghoa-mega-menu',
-            defaultView: 'products'
-        },
-        {
-            buttonId: 'nav-imports',
-            menuId: 'muahang-mega-menu',
-            defaultView: 'imports'
-        }
+        { buttonId: 'nav-products', menuId: 'hanghoa-mega-menu', defaultView: 'products' },
+        { buttonId: 'nav-imports', menuId: 'muahang-mega-menu', defaultView: 'imports' }
     ];
 
     sidebarAccordions.forEach(({ buttonId, menuId, defaultView }) => {
@@ -978,6 +1006,7 @@ function setupNavigation() {
         button.addEventListener('click', (e) => {
             e.preventDefault();
             const isCollapsed =
+                window.innerWidth >= 1200 &&
                 document.body?.classList.contains('mini-sidebar') &&
                 !document.getElementById('app-sidebar')?.matches(':hover');
             if (isCollapsed) {
@@ -1088,7 +1117,8 @@ const modalFocusableSelector =
 function visibleFocusables(root) {
     return [...root.querySelectorAll(modalFocusableSelector)].filter(
         (el) =>
-            !el.closest('.hidden') &&
+            !el.closest('.hidden, [hidden]') &&
+            (root.id !== 'product-imeis-modal' || el.getClientRects().length > 0) &&
             el.getAttribute('aria-hidden') !== 'true' &&
             !el.matches(':disabled') &&
             (!el.closest('details:not([open])') || el.tagName === 'SUMMARY')
@@ -1177,9 +1207,13 @@ async function closeModalWithCheck(modalId, force = false) {
         return false;
     }
 
-    if (!force && isModalDirty(mid)) {
+    const imeiEditor = mid === 'product-imeis-modal';
+    if (imeiEditor && (imeiDraft?.saving || imeiDraft?.uploading)) return false;
+    if (!force && (imeiEditor ? imeiDraft?.changes.size : isModalDirty(mid))) {
         const discard = await askAction({
-            title: 'Bỏ các thay đổi chưa lưu?',
+            title: imeiEditor
+                ? `Bỏ thay đổi của ${imeiDraft.changes.size} máy?`
+                : 'Bỏ các thay đổi chưa lưu?',
             message:
                 'Biểu mẫu đang có thay đổi chưa được lưu. Nếu đóng bây giờ, các thay đổi này sẽ bị hủy.',
             confirmText: 'Hủy thay đổi'
@@ -1189,6 +1223,13 @@ async function closeModalWithCheck(modalId, force = false) {
         }
     }
 
+    if (imeiEditor) {
+        if (imeiDraft?.bulk) closeDeviceBulk();
+        imeiEl('imei-info').replaceChildren();
+        imeiEl('imei-info').hidden = true;
+        imeiDraft = null;
+        currentViewingProductImeis = null;
+    }
     clearModalSnapshot(mid);
     modal.classList.add('hidden');
     return true;
@@ -1333,7 +1374,7 @@ function setupModalAccessibility() {
                             )
                         ].find(
                             (el) =>
-                                !el.closest('.hidden') &&
+                                !el.closest('.hidden, [hidden]') &&
                                 el.getAttribute('aria-hidden') !== 'true' &&
                                 (!el.closest('details:not([open])') || el.tagName === 'SUMMARY')
                         );
@@ -1829,15 +1870,7 @@ async function saveBranchFromModal(e) {
             return;
         }
 
-        const newBranch = {
-            id: code,
-            code,
-            name,
-            phone,
-            address,
-            isDefault,
-            note
-        };
+        const newBranch = { id: code, code, name, phone, address, isDefault, note };
 
         if (isDefault) {
             KVStore.data.branches.forEach((other) => {
@@ -2519,12 +2552,7 @@ function renderDashboard() {
                 target,
                 (imp) => Number(imp.needPay ?? imp.total) || 0
             );
-            chartBuckets.push({
-                label: dayStr,
-                fullLabel: `Ngày ${dayStr}`,
-                sales,
-                purchase
-            });
+            chartBuckets.push({ label: dayStr, fullLabel: `Ngày ${dayStr}`, sales, purchase });
         }
     } else if (dashPeriod === '30days') {
         // 10 plush 3-day buckets (30 days / 3)
@@ -2542,12 +2570,7 @@ function renderDashboard() {
                 eDate,
                 (imp) => Number(imp.needPay ?? imp.total) || 0
             );
-            chartBuckets.push({
-                label: eLbl,
-                fullLabel: `${sLbl} - ${eLbl}`,
-                sales,
-                purchase
-            });
+            chartBuckets.push({ label: eLbl, fullLabel: `${sLbl} - ${eLbl}`, sales, purchase });
         }
     } else {
         // 10-11 plush 3-day buckets across the month (01-03, 04-06, ...)
@@ -3136,6 +3159,20 @@ let posCatalogScope = '';
 let posMobileView = 'catalog';
 let posImeiProductCode = null;
 let posTempSelectedImeis = [];
+let posTempImeiPrices = {};
+let posTempExpectedPrices = {};
+
+function positiveVnd(raw) {
+    const text = String(raw ?? '').trim();
+    if (!/^(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(text)) return null;
+    const value = Number(text.replaceAll('.', ''));
+    return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+function stockImeiPrice(product, serial) {
+    return Number(product.imeiDetails?.[serial]?.salePrice ?? product.price ?? 0);
+}
+
 let posDiscountType = 'amount'; // 'amount' (đ) or 'percent' (%)
 let posImeiFilterQuery = '';
 
@@ -3291,6 +3328,7 @@ function renderPosScreen() {
                 </div>
                 <div class="font-semibold text-[#092C4C] text-[14px]">Chưa có sản phẩm nào trong đơn</div>
                 <div class="text-[12px] text-[#646B72] mt-1">Chọn từ danh mục hoặc quét mã vạch để thêm vào giỏ</div>
+                <div class="pos-key-hints"><span><kbd>F2</kbd> Tìm hàng</span><span><kbd>F4</kbd> Đơn mới</span><span><kbd>F8</kbd> Nhập tiền</span></div>
                 ${trustedHTML(
                     showCatalogBtn
                         ? renderHTML`<button type="button" onclick="togglePosCatalog()" class="mt-3.5 inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-[6px] bg-[#FFF6EE] text-[#E04F16] font-semibold text-[12.5px] hover:bg-[#FE9F43] hover:text-white transition border border-[#FED7AA]">
@@ -3304,7 +3342,7 @@ function renderPosScreen() {
     } else {
         curTab.cart.forEach((item, index) => {
             totalQty += item.qty;
-            const lineTotal = item.qty * item.price;
+            const lineTotal = posCartItemTotal(item);
             subtotal += lineTotal;
 
             const itemCost =
@@ -3314,7 +3352,7 @@ function renderPosScreen() {
                           (KVStore.data?.products || []).find((p) => p.code === item.code)
                               ?.costPrice || 0
                       );
-            const isBelowCost = Boolean(itemCost > 0 && item.price < itemCost);
+            const isBelowCost = Boolean(itemCost > 0 && posCartUnitPrice(item) < itemCost);
 
             const imeiCount = Array.isArray(item.selectedImeis) ? item.selectedImeis.length : 0;
             const isMatch = imeiCount === item.qty;
@@ -3342,7 +3380,7 @@ function renderPosScreen() {
                             item.selectedImeis
                                 .map(
                                     (im) =>
-                                        `<span class="inline-flex items-center px-1.5 py-0.2 rounded bg-blue-50 text-[#E04F16] border border-blue-200/80 text-[10.5px] font-semibold font-mono tracking-tight">${escapeHTML(im)}</span>`
+                                        `<span class="inline-flex items-center px-1.5 py-0.2 rounded bg-blue-50 text-[#E04F16] border border-blue-200/80 text-[10.5px] font-semibold font-mono tracking-tight">${escapeHTML(im)}${item.imeiPrices?.[im] != null ? ` · ${formatVND(item.imeiPrices[im])} đ` : ''}</span>`
                                 )
                                 .join('')
                         )}
@@ -3388,7 +3426,7 @@ function renderPosScreen() {
                                    data-item-code="${item.code}"
                                    data-cost-price="${itemCost}"
                                    data-qty="${item.qty}"
-                                   value="${formatVND(item.price)}"
+                                   value="${formatVND(posCartUnitPrice(item))}"
                                    onfocus="this.select()"
                                    oninput="handlePosPriceInput(this)"
                                    onblur="setPosItemPrice('${item.code}', this.value)"
@@ -3819,11 +3857,7 @@ function savePosDraft() {
         }
         sessionStorage.setItem(
             key,
-            JSON.stringify({
-                branch,
-                activePosTab: state.activePosTab,
-                posTabs: state.posTabs
-            })
+            JSON.stringify({ branch, activePosTab: state.activePosTab, posTabs: state.posTabs })
         );
     } catch {}
 }
@@ -4244,7 +4278,7 @@ function renderPosMobileSummary() {
     const tab = state.posTabs[state.activePosTab] || state.posTabs[0];
     const total = Math.max(
         0,
-        tab.cart.reduce((sum, item) => sum + item.qty * item.price, 0) - (tab.discount || 0)
+        tab.cart.reduce((sum, item) => sum + posCartItemTotal(item), 0) - (tab.discount || 0)
     );
     const count = tab.cart.reduce((sum, item) => sum + item.qty, 0);
     const label = document.getElementById('pos-mobile-summary-total');
@@ -4369,6 +4403,11 @@ function openPosImeiSelector(code) {
 
     posImeiProductCode = code;
     posTempSelectedImeis = Array.isArray(cartItem.selectedImeis) ? [...cartItem.selectedImeis] : [];
+    posTempImeiPrices = { ...(cartItem.imeiPrices || {}) };
+    posTempExpectedPrices = { ...(cartItem.expectedImeiPrices || {}) };
+    for (const serial of product.imeis || []) {
+        posTempExpectedPrices[serial] ??= stockImeiPrice(product, serial);
+    }
     posImeiFilterQuery = '';
 
     const modalTitle = document.getElementById('pos-imei-modal-title');
@@ -4430,12 +4469,13 @@ function renderPosImeiList() {
         const images = ownImages.length ? ownImages : fallbackImages;
         const isFallback = !ownImages.length && fallbackImages.length > 0;
         const thumb = images[0] || '';
-        const condition = detail.condition || '';
-        const conditionDetail = detail.conditionDetail || '';
-
+        const condition = detail.condition || product.condition || '';
+        const conditionDetail = detail.conditionDetail || product.conditionDetail || '';
+        const description = detail.description || product.description || '';
         const row = document.createElement('label');
         row.className = `flex items-center gap-2.5 p-2 rounded-xl border text-[13px] cursor-pointer transition ${isSelected ? 'bg-blue-50/80 border-[#FE9F43]/60 font-semibold text-blue-900' : 'bg-white/80 border-gray-200/80 hover:bg-gray-50 text-gray-800'}`;
         row.innerHTML = renderHTML`
+            <input type="checkbox" ${trustedHTML(isSelected ? 'checked' : '')} class="rounded border-gray-300 text-[#E04F16] focus:ring-0 flex-shrink-0">
             ${trustedHTML(
                 thumb
                     ? renderHTML`<button type="button" class="relative w-9 h-9 rounded-lg overflow-hidden border border-gray-200 bg-gray-50 flex-shrink-0 cursor-pointer" data-preview="${thumb}" title="Xem ảnh máy ${im}">
@@ -4452,9 +4492,12 @@ function renderPosImeiList() {
                     ${trustedHTML(condition ? getConditionBadge(condition) : '')}
                     ${trustedHTML(isFallback ? renderHTML`<span class="text-[9px] font-semibold text-gray-500 bg-gray-100 px-1 py-0.2 rounded">Ảnh chung</span>` : '')}
                 </div>
+                <div class="mt-1 inline-flex items-center gap-1 text-[10.5px] text-gray-500">Giá bán
+                    <input type="number" min="0" step="1" value="${posTempImeiPrices[im] ?? detail.salePrice ?? product?.price ?? 0}" data-imei-price="${escapeHTML(im)}" class="w-24 rounded border border-gray-200 px-1.5 py-0.5 text-right text-[11px] text-gray-800" ${hasPermission('posPrice') ? '' : 'readonly'}>
+                </div>
                 ${trustedHTML(conditionDetail ? renderHTML`<div class="text-[10.5px] text-gray-500 truncate" title="${conditionDetail}">${conditionDetail}</div>` : '')}
+                ${trustedHTML(description ? renderHTML`<div class="device-pos-text" title="${description}">${description}</div>` : '')}
             </div>
-            <input type="checkbox" ${trustedHTML(isSelected ? 'checked' : '')} class="rounded border-gray-300 text-[#E04F16] focus:ring-0 flex-shrink-0">
         `;
         const previewBtn = row.querySelector('[data-preview]');
         if (previewBtn) {
@@ -4466,6 +4509,20 @@ function renderPosImeiList() {
             };
         }
         const cb = row.querySelector('input[type="checkbox"]');
+        const priceInput = row.querySelector('[data-imei-price]');
+        if (priceInput) {
+            priceInput.onchange = () => {
+                const next = positiveVnd(priceInput.value);
+                if (!next || !hasPermission('posPrice')) {
+                    priceInput.value = String(posTempImeiPrices[im] ?? stockImeiPrice(product, im));
+                    showToast('Giữ giá cũ. Giá bán phải là số nguyên dương.', 'warning');
+                    return;
+                }
+                posTempImeiPrices[im] = next;
+                priceInput.value = String(next);
+            };
+            priceInput.onclick = (event) => event.stopPropagation();
+        }
         cb.onchange = (e) => {
             if (e.target.checked) {
                 if (posTempSelectedImeis.length >= availableImeis.length) {
@@ -4479,6 +4536,8 @@ function renderPosImeiList() {
                 if (!posTempSelectedImeis.includes(im)) {
                     posTempSelectedImeis.push(im);
                 }
+                if (posTempImeiPrices[im] === undefined)
+                    posTempImeiPrices[im] = Number(detail.salePrice ?? product?.price ?? 0);
             } else {
                 posTempSelectedImeis = posTempSelectedImeis.filter((x) => x !== im);
             }
@@ -4501,12 +4560,23 @@ function savePosSelectedImeis() {
         return;
     }
     cartItem.selectedImeis = [...posTempSelectedImeis];
+    cartItem.imeiPrices = {};
+    cartItem.expectedImeiPrices = {};
     cartItem.imeisExplicitlySelected = posTempSelectedImeis.length > 0;
+    const currentProduct = (KVStore.data.products || []).find(
+        (p) => p.code === cartItem.code && (p.branch || FALLBACK_BRANCH) === getCurrentBranch()
+    );
+    cartItem.selectedImeis.forEach((serial) => {
+        const base =
+            posTempExpectedPrices[serial] ?? stockImeiPrice(currentProduct || cartItem, serial);
+        cartItem.expectedImeiPrices[serial] = base;
+        cartItem.imeiPrices[serial] = posTempImeiPrices[serial] ?? base;
+    });
     // Khi chọn IMEI thì số lượng hàng cũng tăng theo
     if (cartItem.selectedImeis.length > 0) {
         cartItem.qty = cartItem.selectedImeis.length;
     }
-    const sub = curTab.cart.reduce((a, c) => a + c.qty * c.price, 0);
+    const sub = curTab.cart.reduce((a, c) => a + posCartItemTotal(c), 0);
     if (curTab.discountPercent > 0) {
         curTab.discount = Math.round((sub * curTab.discountPercent) / 100);
     }
@@ -4524,6 +4594,8 @@ function closePosImeiModal() {
     if (modal) modal.classList.add('hidden');
     posImeiProductCode = null;
     posTempSelectedImeis = [];
+    posTempImeiPrices = {};
+    posTempExpectedPrices = {};
 }
 
 function printCurrentPosDraft() {
@@ -4532,7 +4604,7 @@ function printCurrentPosDraft() {
         showToast('Chưa có sản phẩm trong đơn để in tạm tính', 'warning');
         return;
     }
-    const subtotal = curTab.cart.reduce((a, c) => a + c.qty * c.price, 0);
+    const subtotal = curTab.cart.reduce((a, c) => a + posCartItemTotal(c), 0);
     const grandTotal = Math.max(0, subtotal - (curTab.discount || 0));
     const s = KVStore.data.settings || {};
     const draftInv = {
@@ -4549,8 +4621,10 @@ function printCurrentPosDraft() {
         items: curTab.cart.map((i) => ({
             name: i.name,
             qty: i.qty,
-            price: i.price,
+            price: posCartUnitPrice(i),
+            total: posCartItemTotal(i),
             imeis: i.hasImei && Array.isArray(i.selectedImeis) ? i.selectedImeis : [],
+            imeiPrices: i.hasImei && i.imeiPrices ? { ...i.imeiPrices } : undefined,
             note: i.note || ''
         })),
         total: subtotal,
@@ -4574,7 +4648,7 @@ function setPosDiscountType(type) {
 
 function handlePosDiscountInput(val) {
     const curTab = state.posTabs[state.activePosTab];
-    const subtotal = curTab.cart.reduce((a, c) => a + c.qty * c.price, 0);
+    const subtotal = curTab.cart.reduce((a, c) => a + posCartItemTotal(c), 0);
     const num = parseFloat(String(val || '0').replace(/[^\d.]/g, '')) || 0;
     if (posDiscountType === 'percent') {
         const pct = Math.min(100, Math.max(0, num));
@@ -4591,7 +4665,7 @@ function handlePosDiscountInput(val) {
 // Auto-fill only until the cashier explicitly enters the amount received.
 function syncPosAutomaticTender(tab) {
     if (tab.tenderEdited || tab.paymentMethod === 'multi') return;
-    const subtotal = tab.cart.reduce((sum, item) => sum + item.qty * item.price, 0);
+    const subtotal = tab.cart.reduce((sum, item) => sum + posCartItemTotal(item), 0);
     tab.customerGiven = Math.max(0, subtotal - (tab.discount || 0));
 }
 function fillPosExactTender() {
@@ -4601,7 +4675,7 @@ function fillPosExactTender() {
     setPosCustomerGiven(
         Math.max(
             0,
-            tab.cart.reduce((sum, item) => sum + item.qty * item.price, 0) - (tab.discount || 0)
+            tab.cart.reduce((sum, item) => sum + posCartItemTotal(item), 0) - (tab.discount || 0)
         )
     );
 }
@@ -5016,6 +5090,12 @@ function addPosCartItem(product, specificImei = null) {
                 return;
             }
             existing.selectedImeis.push(specificImei);
+            if (!existing.imeiPrices) existing.imeiPrices = {};
+            existing.imeiPrices[specificImei] = Number(
+                product.imeiDetails?.[specificImei]?.salePrice ?? product.price
+            );
+            existing.expectedImeiPrices ??= {};
+            existing.expectedImeiPrices[specificImei] = existing.imeiPrices[specificImei];
             // Khi chọn IMEI thì số lượng hàng cũng tăng theo
             existing.qty = existing.selectedImeis.length;
             existing.imeisExplicitlySelected = true;
@@ -5033,19 +5113,47 @@ function addPosCartItem(product, specificImei = null) {
             qty: 1,
             hasImei: Boolean(product.hasImei),
             selectedImeis: specificImei ? [specificImei] : [],
+            expectedImeiPrices: specificImei
+                ? { [specificImei]: stockImeiPrice(product, specificImei) }
+                : {},
+            imeiPrices: specificImei
+                ? {
+                      [specificImei]: Number(
+                          product.imeiDetails?.[specificImei]?.salePrice ?? product.price
+                      )
+                  }
+                : {},
             imeisExplicitlySelected: Boolean(specificImei),
             note: ''
         };
         curTab.cart.push(item);
     }
     // Auto tender exact money by default
-    const sub = curTab.cart.reduce((a, c) => a + c.qty * c.price, 0);
+    const sub = curTab.cart.reduce((a, c) => a + posCartItemTotal(c), 0);
     syncPosAutomaticTender(curTab);
     playBeep('beep');
     renderPosScreen();
     if (specificImei) {
         showToast(`Đã thêm ${product.name} (IMEI: ${specificImei}) vào đơn!`, 'success');
     }
+}
+
+function posCartItemTotal(item) {
+    if (item?.hasImei && Array.isArray(item.selectedImeis) && item.selectedImeis.length) {
+        const prices = item.imeiPrices || {};
+        return item.selectedImeis.reduce(
+            (sum, serial) => sum + Number(prices[serial] ?? item.price ?? 0),
+            0
+        );
+    }
+    return (Number(item?.qty) || 0) * (Number(item?.price) || 0);
+}
+
+function posCartUnitPrice(item) {
+    if (item?.hasImei && Array.isArray(item.selectedImeis) && item.selectedImeis.length) {
+        return Math.round(posCartItemTotal(item) / item.selectedImeis.length);
+    }
+    return Number(item?.price) || 0;
 }
 
 function updatePosItemNote(code, note) {
@@ -5067,7 +5175,7 @@ function changePosQty(code, delta) {
     } else if (item.hasImei && item.selectedImeis && item.selectedImeis.length > item.qty) {
         item.selectedImeis = item.selectedImeis.slice(0, item.qty);
     }
-    const sub = curTab.cart.reduce((a, c) => a + c.qty * c.price, 0);
+    const sub = curTab.cart.reduce((a, c) => a + posCartItemTotal(c), 0);
     syncPosAutomaticTender(curTab);
     renderPosScreen();
 }
@@ -5080,7 +5188,7 @@ function setPosQty(code, qty) {
     if (item.hasImei && item.selectedImeis && item.selectedImeis.length > item.qty) {
         item.selectedImeis = item.selectedImeis.slice(0, item.qty);
     }
-    const sub = curTab.cart.reduce((a, c) => a + c.qty * c.price, 0);
+    const sub = curTab.cart.reduce((a, c) => a + posCartItemTotal(c), 0);
     syncPosAutomaticTender(curTab);
     renderPosScreen();
 }
@@ -5096,17 +5204,36 @@ function setPosItemPrice(code, val) {
         return;
     }
 
-    const cleaned = String(val ?? '').replace(/[^0-9]/g, '');
-    let num = cleaned ? parseInt(cleaned, 10) : 0;
-    if (isNaN(num) || num < 0) num = 0;
+    const num = positiveVnd(val);
+    if (!num) {
+        showToast('Giữ giá cũ. Giá bán phải là số nguyên dương.', 'warning');
+        renderPosScreen();
+        return;
+    }
 
-    item.price = num;
+    if (item.hasImei && Array.isArray(item.selectedImeis) && item.selectedImeis.length) {
+        // Không ghi đè giá riêng từng máy khi thu ngân chỉ focus rồi rời ô mà không sửa.
+        if (num === posCartUnitPrice(item)) {
+            renderPosScreen();
+            return;
+        }
+        if (!item.imeiPrices) item.imeiPrices = {};
+        item.selectedImeis.forEach((serial) => {
+            item.imeiPrices[serial] = num;
+        });
+        showToast(
+            `Đã áp dụng giá ${formatVND(num)} đ cho ${item.selectedImeis.length} máy đã chọn.`,
+            'info'
+        );
+    } else {
+        item.price = num;
+    }
     if (item.costPrice == null) {
         const prod = (KVStore.data?.products || []).find((p) => p.code === code);
         if (prod && prod.costPrice != null) item.costPrice = prod.costPrice;
     }
 
-    const sub = curTab.cart.reduce((a, c) => a + c.qty * c.price, 0);
+    const sub = curTab.cart.reduce((a, c) => a + posCartItemTotal(c), 0);
     if (curTab.discountPercent > 0) {
         curTab.discount = Math.round((sub * curTab.discountPercent) / 100);
     }
@@ -5218,7 +5345,7 @@ function handlePosPriceInput(inputEl) {
 function removePosItem(code) {
     const curTab = state.posTabs[state.activePosTab];
     curTab.cart = curTab.cart.filter((i) => i.code !== code);
-    const sub = curTab.cart.reduce((a, c) => a + c.qty * c.price, 0);
+    const sub = curTab.cart.reduce((a, c) => a + posCartItemTotal(c), 0);
     syncPosAutomaticTender(curTab);
     renderPosScreen();
 }
@@ -5243,7 +5370,7 @@ function setPosPaymentMethod(method) {
         curTab.multiPayments = { transfer: 0, cash: 0, card: 0 };
     }
 
-    const sub = curTab.cart.reduce((a, c) => a + c.qty * c.price, 0);
+    const sub = curTab.cart.reduce((a, c) => a + posCartItemTotal(c), 0);
     const grand = Math.max(0, sub - (curTab.discount || 0));
 
     document.querySelectorAll('.pos-paymethod-btn').forEach((btn) => {
@@ -5335,7 +5462,7 @@ function refreshPosVtpServices() {
         return;
     }
 
-    const subtotal = curTab.cart.reduce((a, c) => a + c.qty * c.price, 0);
+    const subtotal = curTab.cart.reduce((a, c) => a + posCartItemTotal(c), 0);
     const total = Math.max(0, subtotal - (curTab.discount || 0));
     const shippingFee = Number(d.shippingFeeToCustomer) || 0;
     const cod = Math.max(0, total + shippingFee - (Number(d.prepaid) || 0));
@@ -5410,7 +5537,7 @@ async function applyVtpServiceFee() {
         showToast('Cần có địa chỉ cửa hàng và địa chỉ giao hàng để tính cước.', 'warning');
         return;
     }
-    const subtotal = curTab.cart.reduce((a, c) => a + c.qty * c.price, 0);
+    const subtotal = curTab.cart.reduce((a, c) => a + posCartItemTotal(c), 0);
     const total = Math.max(0, subtotal - (curTab.discount || 0));
     const cod = Math.max(
         0,
@@ -5479,7 +5606,7 @@ function handlePosDeliveryMoneyInput(field, val) {
     };
     const inputEl = document.getElementById(inputMap[field]);
     if (inputEl) inputEl.value = raw > 0 ? formatVND(raw) : '';
-    const sub = curTab.cart.reduce((a, c) => a + c.qty * c.price, 0);
+    const sub = curTab.cart.reduce((a, c) => a + posCartItemTotal(c), 0);
     const grand = Math.max(0, sub - (curTab.discount || 0));
     syncPosDeliveryPanel(grand);
     savePosDraft();
@@ -5489,7 +5616,7 @@ function setPosDeliveryQuickPrepaid(preset) {
     const curTab = state.posTabs[state.activePosTab];
     if (!curTab) return;
     if (!curTab.delivery) curTab.delivery = createDefaultDeliverySpec();
-    const sub = curTab.cart.reduce((a, c) => a + c.qty * c.price, 0);
+    const sub = curTab.cart.reduce((a, c) => a + posCartItemTotal(c), 0);
     const grand = Math.max(0, sub - (curTab.discount || 0));
     const totalCollectable = grand + (Number(curTab.delivery.shippingFeeToCustomer) || 0);
     if (preset === 'paid100') {
@@ -5688,7 +5815,7 @@ function fillMultiPaymentRemainder(method) {
     const curTab = state.posTabs[state.activePosTab];
     if (!curTab) return;
     if (!curTab.multiPayments) curTab.multiPayments = { transfer: 0, cash: 0, card: 0 };
-    const sub = curTab.cart.reduce((a, c) => a + c.qty * c.price, 0);
+    const sub = curTab.cart.reduce((a, c) => a + posCartItemTotal(c), 0);
     const grand = Math.max(0, sub - (curTab.discount || 0));
 
     let otherTotal = 0;
@@ -5714,7 +5841,7 @@ function renderPosMultiPaymentPanel() {
     if (!curTab) return;
     if (!curTab.multiPayments) curTab.multiPayments = { transfer: 0, cash: 0, card: 0 };
 
-    const sub = curTab.cart.reduce((a, c) => a + c.qty * c.price, 0);
+    const sub = curTab.cart.reduce((a, c) => a + posCartItemTotal(c), 0);
     const grand = Math.max(0, sub - (curTab.discount || 0));
 
     const transferInput = document.getElementById('pos-multi-pay-transfer');
@@ -5939,6 +6066,66 @@ function resetPosInvoiceTime() {
     renderPosScreen();
 }
 
+async function reviewPosImeiPrices(tab) {
+    const changed = [];
+    const branch = tab.branch || getCurrentBranch();
+    for (const item of tab.cart) {
+        if (!item.hasImei || !item.selectedImeis?.length) continue;
+        const product = KVStore.data.products.find(
+            (p) => p.code === item.code && (p.branch || FALLBACK_BRANCH) === branch
+        );
+        if (!product) throw new Error(`Không tìm thấy ${item.code} tại ${branch}.`);
+        item.expectedImeiPrices ??= {};
+        item.imeiPrices ??= {};
+        for (const serial of item.selectedImeis) {
+            const current = stockImeiPrice(product, serial);
+            const quoted = item.imeiPrices[serial] ?? item.price;
+            const base = item.expectedImeiPrices[serial] ?? quoted;
+            if (current !== base) {
+                changed.push({
+                    item,
+                    serial,
+                    current,
+                    quoted,
+                    overridden: quoted !== base,
+                    listPrice: product.price
+                });
+            } else {
+                item.expectedImeiPrices[serial] = current;
+                item.imeiPrices[serial] = quoted;
+            }
+        }
+    }
+    if (!changed.length) return true;
+    const summary = changed
+        .slice(0, 5)
+        .map(
+            ({ serial, quoted, current }) =>
+                `${serial}: ${formatVND(quoted)} → ${formatVND(current)} đ`
+        )
+        .join('; ');
+    const update = await askAction({
+        title: `Giá kho đã đổi ở ${changed.length} máy`,
+        message: `${summary}${changed.length > 5 ? '…' : ''}. Cập nhật các máy này và kiểm tra lại tiền khách đưa trước khi thanh toán.`,
+        confirmText: 'Cập nhật giá mới'
+    });
+    if (!update) return false;
+    for (const { item, serial, current, overridden, listPrice } of changed) {
+        item.expectedImeiPrices[serial] = current;
+        // Giá thu ngân đã tự nhập vẫn giữ nguyên; chỉ thay giá đang lấy theo kho.
+        if (!overridden) item.imeiPrices[serial] = current;
+        item.listPrice = listPrice;
+    }
+    if (tab.discountPercent > 0) {
+        const sub = tab.cart.reduce((sum, item) => sum + posCartItemTotal(item), 0);
+        tab.discount = Math.round((sub * tab.discountPercent) / 100);
+    }
+    syncPosAutomaticTender(tab);
+    renderPosScreen();
+    savePosDraft();
+    return false;
+}
+
 async function checkoutPos() {
     const tab = state.posTabs[state.activePosTab];
     if (!tab || !tab.cart.length) {
@@ -5969,6 +6156,7 @@ async function checkoutPos() {
         }
     }
 
+    if (!(await reviewPosImeiPrices(tab))) return;
     const checkoutBtn = document.getElementById('pos-checkout-btn');
     const originalHtml = checkoutBtn ? checkoutBtn.innerHTML : '';
     if (checkoutBtn) {
@@ -5983,7 +6171,16 @@ async function checkoutPos() {
             code: i.code,
             qty: i.qty,
             expectedPrice: i.listPrice ?? i.price,
-            salePrice: i.price,
+            expectedImeiPrices:
+                i.hasImei && i.selectedImeis?.length
+                    ? Object.fromEntries(
+                          i.selectedImeis
+                              .filter((serial) => i.expectedImeiPrices?.[serial] !== undefined)
+                              .map((serial) => [serial, i.expectedImeiPrices[serial]])
+                      )
+                    : undefined,
+            salePrice: i.hasImei ? undefined : i.price,
+            imeiPrices: i.hasImei && i.imeiPrices ? { ...i.imeiPrices } : undefined,
             imeis:
                 i.hasImei && Array.isArray(i.selectedImeis) && i.selectedImeis.length === i.qty
                     ? i.selectedImeis
@@ -6861,7 +7058,15 @@ function buildReceiptHTML(inv, cfg, isPreview = false) {
                         : '';
                 const imeiHtml =
                     cfg.showImei && Array.isArray(item.imeis) && item.imeis.length
-                        ? `<div class="text-[10px] text-gray-500 font-mono mt-0.5">IMEI: ${escapeHTML(item.imeis.join(', '))}</div>`
+                        ? `<div class="text-[10px] text-gray-500 font-mono mt-0.5">IMEI: ${escapeHTML(
+                              item.imeis
+                                  .map((serial) =>
+                                      item.imeiPrices?.[serial] != null
+                                          ? `${serial} (${formatVND(item.imeiPrices[serial])} đ)`
+                                          : serial
+                                  )
+                                  .join(', ')
+                          )}</div>`
                         : '';
                 const noteHtml =
                     cfg.showNote && item.note
@@ -6881,7 +7086,7 @@ function buildReceiptHTML(inv, cfg, isPreview = false) {
                     r += `<td class="border border-slate-300 py-1.5 px-2 text-center text-slate-600">${escapeHTML(item.unit || '-')}</td>`;
                 r += `<td class="border border-slate-300 py-1.5 px-2 text-center font-bold text-slate-800">${item.qty}</td>`;
                 r += `<td class="border border-slate-300 py-1.5 px-2 text-right text-slate-700">${formatVND(item.price)} đ</td>`;
-                r += `<td class="border border-slate-300 py-1.5 px-2 text-right font-bold text-slate-900">${formatVND(item.qty * item.price)} đ</td>`;
+                r += `<td class="border border-slate-300 py-1.5 px-2 text-right font-bold text-slate-900">${formatVND(item.total ?? item.qty * item.price)} đ</td>`;
                 r += '</tr>';
                 return r;
             })
@@ -7042,7 +7247,15 @@ function buildReceiptHTML(inv, cfg, isPreview = false) {
                     : '';
             const imeiHtml =
                 cfg.showImei && Array.isArray(item.imeis) && item.imeis.length
-                    ? `<div class="text-[10px] text-gray-500 font-mono mt-0.5 leading-tight text-left">IMEI: ${escapeHTML(item.imeis.join(', '))}</div>`
+                    ? `<div class="text-[10px] text-gray-500 font-mono mt-0.5 leading-tight text-left">IMEI: ${escapeHTML(
+                          item.imeis
+                              .map((serial) =>
+                                  item.imeiPrices?.[serial] != null
+                                      ? `${serial} (${formatVND(item.imeiPrices[serial])} đ)`
+                                      : serial
+                              )
+                              .join(', ')
+                      )}</div>`
                     : '';
             const noteHtml =
                 cfg.showNote && item.note
@@ -7059,7 +7272,7 @@ function buildReceiptHTML(inv, cfg, isPreview = false) {
                 r += `<td class="py-1.5 px-1 text-center text-gray-600">${escapeHTML(item.unit || '-')}</td>`;
             r += `<td class="py-1.5 px-1 text-center font-bold">${item.qty}</td>`;
             r += `<td class="py-1.5 px-1 text-right">${formatVND(item.price)}</td>`;
-            r += `<td class="py-1.5 pl-1 text-right font-bold">${formatVND(item.qty * item.price)}</td></tr>`;
+            r += `<td class="py-1.5 pl-1 text-right font-bold">${formatVND(item.total ?? item.qty * item.price)}</td></tr>`;
             return r;
         })
         .join('');
@@ -7162,17 +7375,8 @@ function renderBillLivePreview(cfg) {
 
     const badgeEl = document.getElementById('bill-preview-paper-badge');
     if (badgeEl) {
-        const paperMap = {
-            k80: 'K80 (80mm)',
-            k58: 'K58 (58mm)',
-            a5: 'Khổ A5',
-            a4: 'Khổ A4'
-        };
-        const sizeMap = {
-            compact: 'Cỡ nhỏ',
-            standard: 'Tiêu chuẩn',
-            large: 'Cỡ lớn'
-        };
+        const paperMap = { k80: 'K80 (80mm)', k58: 'K58 (58mm)', a5: 'Khổ A5', a4: 'Khổ A4' };
+        const sizeMap = { compact: 'Cỡ nhỏ', standard: 'Tiêu chuẩn', large: 'Cỡ lớn' };
         const pLabel = paperMap[cfg.paperSize] || 'K80';
         const sLabel = sizeMap[cfg.fontSize] || 'Tiêu chuẩn';
         const fLabel = cfg.fontFamily === 'sans' ? 'Sans' : 'Mono';
@@ -7223,24 +7427,189 @@ function printReceipt() {
 }
 
 // Helper: Render standardized empty state row for data tables
-function getEmptyStateRow(
-    colspan,
-    message = 'Không tìm thấy dữ liệu phù hợp',
-    subtext = 'Thử thay đổi bộ lọc hoặc từ khóa tìm kiếm'
-) {
+function getEmptyStateRow(colspan, message, subtext = '') {
     return renderHTML`
-        <tr>
-            <td colspan="${colspan}" class="py-12 text-center text-gray-400">
-                <div class="flex flex-col items-center justify-center space-y-2">
+        <tr class="list-empty">
+            <td colspan="${colspan}">
+                <div role="status" class="list-message">
                     <svg class="w-10 h-10 text-gray-300 stroke-[1.5]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4"/>
                     </svg>
-                    <span class="text-[13px] font-semibold text-gray-600">${message}</span>
-                    <span class="text-[11.5px] text-gray-400">${subtext}</span>
+                    <strong>${message}</strong>
+                    <span>${subtext}</span>
                 </div>
             </td>
         </tr>
     `;
+}
+
+// A table may initially be rendered in a hidden view. Re-measure both the table
+// and its viewport when the view opens or the sidebar, filters or data change.
+function setupTableScrollHints() {
+    if (typeof ResizeObserver === 'undefined') return;
+    for (const table of document.querySelectorAll(
+        '#app-main-content > main > div > .overflow-auto > table'
+    )) {
+        const viewport = table.parentElement;
+        if (viewport.previousElementSibling?.classList.contains('scroll-hint')) continue;
+        const hint = document.createElement('div');
+        hint.className = 'scroll-hint';
+        hint.hidden = true;
+        hint.id = `${table.tBodies[0].id}-scroll-hint`;
+        hint.textContent = 'Cuộn ngang để xem thêm cột';
+        viewport.before(hint);
+        const resize = new ResizeObserver(() => {
+            const overflow =
+                viewport.clientWidth > 0 && viewport.scrollWidth > viewport.clientWidth + 1;
+            hint.hidden = !overflow;
+            if (overflow) {
+                viewport.tabIndex = 0;
+                viewport.setAttribute('aria-describedby', hint.id);
+            } else {
+                viewport.removeAttribute('tabindex');
+                viewport.removeAttribute('aria-describedby');
+            }
+        });
+        resize.observe(viewport);
+        resize.observe(table);
+    }
+}
+
+// Reflow the existing cells instead of maintaining a second list and selection state.
+// Column numbers use the same one-based order as the desktop headers.
+const managementLists = {
+    'products-tbody': { sort: sortProductsBy, title: 3, actions: 8, wide: [6] },
+    'stocktakes-tbody': { sort: sortStocktakesBy, actions: 10, wide: [8, 9] },
+    'transfers-tbody': { sort: sortTransfersBy, actions: 10, wide: [6, 9] },
+    'shared-products-tbody': { title: 3, actions: 10, wide: [4, 9] },
+    'invoice-tbody': { star: true, title: 7, wide: [9] },
+    'delivery-tbody': { code: 1, title: 3, actions: 8, wide: [2, 6, 7] },
+    'import-tbody': { sort: sortImportsBy, star: true, title: 6, actions: 11, wide: [10] },
+    'customers-tbody': { sort: sortCustomersBy, title: 3, actions: 8, wide: [] },
+    'suppliers-tbody': { sort: sortSuppliersBy, title: 3, actions: 8, wide: [] },
+    'cashbook-tbody': { sort: sortCashbookBy, title: 4, wide: [3, 5, 8] }
+};
+
+function prepareManagementList(tbody) {
+    const layout = managementLists[tbody.id];
+    if (!layout) return;
+    const table = tbody.closest('table');
+    const headers = [...table.tHead.rows[0].cells];
+    const code = layout.code || (layout.star ? 3 : 2);
+    const labels = headers.map((cell) =>
+        cell.textContent.replace(/[↑↓↕]/g, '').trim().replace(/\s+/g, ' ')
+    );
+    if (!table.classList.contains('records')) {
+        table.classList.add('records');
+        table.parentElement.classList.add('records-scroll');
+        const checkbox = headers[0].querySelector('input.kv-checkbox');
+        if (checkbox) {
+            const label = document.createElement('label');
+            label.className = 'records-select';
+            const caption = document.createElement('span');
+            caption.textContent = 'Chọn tất cả';
+            checkbox.replaceWith(label);
+            label.append(checkbox, caption);
+            const sort = document.createElement('select');
+            sort.setAttribute('aria-label', 'Sắp xếp danh sách');
+            sort.className = 'records-sort';
+            sort.add(new Option('Sắp xếp', ''));
+            headers.forEach((cell, index) => {
+                const button = cell.querySelector('button[id^="btn-sort-"]');
+                if (!button) return;
+                for (const dir of ['ascending', 'descending']) {
+                    sort.add(
+                        new Option(
+                            `${labels[index]} ${dir === 'ascending' ? '↑' : '↓'}`,
+                            `${index}:${dir}`
+                        )
+                    );
+                }
+            });
+            if (sort.options.length > 1) {
+                sort.options[0].disabled = true;
+                sort.onchange = () => {
+                    const [index, direction] = sort.value.split(':');
+                    const button = headers[index]?.querySelector('button[id^="btn-sort-"]');
+                    if (!button || !layout.sort) return;
+                    layout.sort(button.id.split('-').at(-1), direction);
+                    sort.focus();
+                };
+                headers[0].append(sort);
+            }
+        }
+    }
+    const sort = table.tHead.querySelector('.records-sort');
+    if (sort) {
+        const column = headers.findIndex((h) =>
+            ['ascending', 'descending'].includes(h.getAttribute('aria-sort'))
+        );
+        sort.value = column < 0 ? '' : `${column}:${headers[column].getAttribute('aria-sort')}`;
+    }
+    for (const row of tbody.rows) {
+        if (row.cells.length !== headers.length || row.classList.contains('record')) continue;
+        row.classList.add('record');
+        for (const [index, cell] of [...row.cells].entries()) {
+            const col = index + 1;
+            if (col === code) cell.classList.add('record-code');
+            else if (col === layout.title) cell.classList.add('record-title');
+            else if (col === layout.actions) cell.classList.add('record-actions');
+            else if (col === 1) {
+                cell.classList.add('record-check');
+                const cb = cell.querySelector('input.kv-checkbox');
+                if (cb)
+                    cell.addEventListener('click', (event) => {
+                        if (event.target !== cell) return;
+                        event.stopPropagation();
+                        cb.click();
+                    });
+            } else if (col === 2 && layout.star) cell.classList.add('record-star');
+            else {
+                cell.dataset.caption = labels[index];
+                if (layout.wide.includes(col)) cell.classList.add('record-wide');
+                if (!cell.textContent.trim()) cell.classList.add('record-blank');
+            }
+        }
+    }
+}
+
+// Reuse existing actions so empty lists respect the same permissions as their toolbar.
+function showEmptyList(tbody, noun, filtered, createAction, reset, hint = '') {
+    const table = tbody.closest('table');
+    const main = table.closest('main');
+    const create = createAction && main.querySelector(`button[onclick^="${createAction}("]`);
+    const canCreate =
+        create &&
+        !create.disabled &&
+        !create.closest('button.hidden,button[hidden],[data-perm].hidden') &&
+        (createAction !== 'switchView' || hasPermission('pos'));
+    const message = filtered ? `Không tìm thấy ${noun} phù hợp` : `Chưa có ${noun}`;
+    tbody.innerHTML = getEmptyStateRow(
+        table.tHead.rows[0].cells.length,
+        message,
+        filtered ? 'Thử từ khóa khác hoặc xóa bộ lọc để xem lại danh sách.' : hint
+    );
+    prepareManagementList(tbody);
+    if (filtered || canCreate) {
+        const action = document.createElement('button');
+        action.type = 'button';
+        action.textContent = filtered ? 'Xóa bộ lọc' : create.textContent.trim();
+        action.onclick = () => {
+            if (!filtered) return create.click();
+            const search = main.querySelector('input[id$="-search-input"]');
+            if (search) {
+                search.value = '';
+                clearAdvancedSearch(search.id);
+                search.parentElement.querySelector('[data-clear-for]')?.classList.add('hidden');
+            }
+            for (const select of main.querySelectorAll('select[id$="-filter"]'))
+                select.value = 'all';
+            reset();
+            (search || main.querySelector('select'))?.focus();
+        };
+        tbody.querySelector('.list-message').append(action);
+    }
+    updateTableBulkSelectionUI(table);
 }
 
 // --- 3. PRODUCTS MANAGEMENT ---
@@ -7249,14 +7618,12 @@ let productFilterStock = 'all';
 let productSortField = null;
 let productSortAsc = true;
 
-function sortProductsBy(field) {
+function sortProductsBy(field, direction) {
     const activeBtnId = document.activeElement?.id;
-    if (productSortField === field) {
-        productSortAsc = !productSortAsc;
-    } else {
-        productSortField = field;
-        productSortAsc = true;
-    }
+    productSortAsc = direction
+        ? direction === 'ascending'
+        : productSortField !== field || !productSortAsc;
+    productSortField = field;
     renderProducts();
     if (activeBtnId && document.getElementById(activeBtnId)) {
         document.getElementById(activeBtnId).focus();
@@ -7267,6 +7634,7 @@ function setProductStockFilter(status) {
     productFilterStock = status;
     document.querySelectorAll('#product-stock-filter-chips .prod-filter-chip').forEach((btn) => {
         const isActive = btn.dataset.status === status;
+        btn.setAttribute('aria-pressed', String(isActive));
         if (isActive) {
             btn.className =
                 'prod-filter-chip px-2.5 py-1 rounded-lg text-[12px] font-bold transition bg-[#FE9F43] text-white shadow-xs';
@@ -7305,13 +7673,7 @@ function renderProducts() {
         (KVStore.data.products || []).forEach((p) => {
             const code = p.code;
             if (!prodMap.has(code)) {
-                prodMap.set(code, {
-                    ...p,
-                    stock: 0,
-                    minStock: 0,
-                    imeis: [],
-                    branchStocks: []
-                });
+                prodMap.set(code, { ...p, stock: 0, minStock: 0, imeis: [], branchStocks: [] });
             }
             const item = prodMap.get(code);
             const bName = p.branch || FALLBACK_BRANCH;
@@ -7320,6 +7682,8 @@ function renderProducts() {
             item.minStock = Math.max(item.minStock, Number(p.minStock) || 0);
             if (Array.isArray(p.imeis)) {
                 item.imeis.push(...p.imeis);
+                item.unitPrices ??= [];
+                for (const im of p.imeis) item.unitPrices.push(stockImeiPrice(p, im));
             }
             item.branchStocks.push({ branch: bName, stock: bStock });
             if (p.status === 'active') item.status = 'active';
@@ -7354,14 +7718,22 @@ function renderProducts() {
             (p) =>
                 p.name.toLowerCase().includes(q) ||
                 p.code.toLowerCase().includes(q) ||
-                (p.barcode && p.barcode.includes(q))
+                (p.barcode && p.barcode.includes(q)) ||
+                (p.hasImei && p.imeis?.some((im) => im.toLowerCase().includes(q)))
         );
     }
 
     if (list.length === 0) {
-        tbody.innerHTML = getEmptyStateRow(
-            9,
-            `Không tìm thấy hàng hóa phù hợp ${isAll ? 'toàn hệ thống' : 'tại ' + currentBranch}`
+        showEmptyList(
+            tbody,
+            'hàng hóa',
+            q || productFilterCategory !== 'all' || productFilterStock !== 'all',
+            'openAddProductModal',
+            () => {
+                productFilterCategory = 'all';
+                setProductStockFilter('all');
+            },
+            'Thêm sản phẩm để bắt đầu quản lý tồn kho.'
         );
         const countEl = document.getElementById('products-total-count');
         if (countEl) countEl.textContent = 'Hiển thị 0 hàng hóa';
@@ -7451,13 +7823,13 @@ function renderProducts() {
             <td class="py-3 px-3 font-medium text-gray-900 leading-snug">
                 ${p.name}
                 ${trustedHTML(isAll ? renderHTML`<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10.5px] font-semibold bg-blue-50 text-blue-700 ml-1.5" title="${p.branchBreakdown || 'Toàn bộ chi nhánh'}">Toàn bộ chi nhánh (${p.branchBreakdown || ''})</span>` : p.branch ? renderHTML`<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10.5px] font-semibold bg-blue-50 text-blue-700 ml-1.5">${p.branch}</span>` : '')}
-                ${trustedHTML(p.hasImei ? renderHTML`<button type="button" onclick="viewProductImeis('${p.code}')" class="inline-flex items-center px-1.5 py-0.5 rounded text-[10.5px] font-bold kv-badge kv-badge-purple ml-1.5 transition cursor-pointer" title="Bấm để xem danh sách IMEI tồn kho (${isAll ? 'Toàn bộ chi nhánh' : p.branch || currentBranch})">IMEI (${(p.imeis || []).length})</button>` : '')}
+                ${trustedHTML(p.hasImei ? renderHTML`<button type="button" onclick="viewProductImeis('${p.code}')" class="inline-flex items-center px-1.5 py-0.5 rounded text-[10.5px] font-bold kv-badge kv-badge-purple ml-1.5 transition cursor-pointer" title="Thiết lập giá và thông tin từng máy (${isAll ? 'Toàn bộ chi nhánh' : p.branch || currentBranch})">IMEI (${(p.imeis || []).length})</button>` : '')}
                 ${trustedHTML(photoBadge)}
                 ${trustedHTML(isShared ? renderHTML`<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200/80 ml-1" title="Đang chia sẻ trên Kho chung"> Kho chung</span>` : '')}
             </td>
             <td class="py-3 px-3 text-gray-600">${p.category}</td>
             <td class="py-3 px-3 text-right text-gray-600 tabular-nums">${formatVND(p.costPrice)}</td>
-            <td class="py-3 px-3 text-right font-bold text-gray-900 tabular-nums">${formatVND(p.price)}</td>
+            <td class="py-3 px-3 text-right font-bold text-gray-900 tabular-nums">${p.hasImei && imeiList.length ? priceSpan(p.unitPrices || imeiList.map((im) => stockImeiPrice(p, im))) : formatVND(p.price)}</td>
             <td class="py-3 px-3 text-center">
                 <span class="kv-badge ${isLow ? 'kv-badge-danger' : 'kv-badge-success'} tabular-nums" title="${isAll && p.branchBreakdown ? p.branchBreakdown : ''}">
                     ${p.stock}
@@ -7549,10 +7921,7 @@ function getFullProductForDetail(code) {
             prod = {
                 ...prod,
                 branchStocks: [
-                    {
-                        branch: prod.branch || currentBranch,
-                        stock: Number(prod.stock) || 0
-                    }
+                    { branch: prod.branch || currentBranch, stock: Number(prod.stock) || 0 }
                 ]
             };
         }
@@ -7615,15 +7984,34 @@ function setupProductDetailImeis(container, prod) {
     if (!imeiListEl || !prod.hasImei) return;
     const imeis = Array.isArray(prod.imeis) ? prod.imeis : [];
     if (imeis.length === 0) return;
+    const edit = container.querySelector('#prod-detail-edit-imei');
+    const selection = container.querySelector('#prod-detail-imei-selection');
+    const owners = new Map();
+    if (getCurrentBranch() === ALL_BRANCHES) {
+        for (const p of KVStore.data.products) {
+            if (p.code === prod.code) for (const im of p.imeis || []) owners.set(im, p);
+        }
+    }
+    const query = document.getElementById('product-search-input')?.value.trim().toLowerCase();
+    let selected = imeis.find((im) => im.toLowerCase() === query);
+    edit.onclick = () => viewProductImeis(prod.code, selected);
     imeiListEl.replaceChildren();
     for (const im of imeis) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className =
             'prod-detail-imei-btn px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-mono text-xs hover:border-[#FE9F43] transition cursor-pointer';
+        const owner = owners.get(im) || prod;
+        const price = `${formatVND(stockImeiPrice(owner, im))} đ`;
         btn.dataset.imei = im;
-        btn.textContent = im;
-        btn.addEventListener('click', () => selectProductDetailImei(im, prod.id));
+        btn.textContent = `${im} · ${price}`;
+        btn.setAttribute('aria-pressed', 'false');
+        btn.addEventListener('click', () => {
+            selected = im;
+            const source = owner.imeiDetails?.[im]?.salePrice != null ? 'Giá riêng' : 'Giá chung';
+            selection.textContent = `${im} · ${source}: ${price} · ${owner.branch || FALLBACK_BRANCH}`;
+            selectProductDetailImei(im, owner.id);
+        });
         imeiListEl.appendChild(btn);
     }
 }
@@ -7676,7 +8064,9 @@ function renderProductDetailHtml(prod) {
                         <span>Danh sách Serial / IMEI tồn kho</span>
                         <span id="prod-detail-imei-badge" class="px-1.5 py-0.5 rounded text-[11px] font-bold bg-slate-200 text-slate-800">${imeis.length} IMEI</span>
                     </span>
-                    <span class="text-[11px] text-gray-500 italic">Bấm vào IMEI để xem tình trạng & ảnh chi tiết</span>
+                </div>
+                <div id="prod-detail-imei-selection" class="text-gray-600">
+                    ${imeis.length ? 'Chọn một máy để xem giá, tình trạng và ảnh.' : ''}
                 </div>
                 <div id="prod-detail-imei-list" class="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1">
                     ${imeiButtonsHtml}
@@ -7788,6 +8178,7 @@ function renderProductDetailHtml(prod) {
                         <svg class="size-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
                         <span>Chỉnh sửa</span>
                     </button>
+                    ${prod.hasImei && imeis.length ? '<button type="button" id="prod-detail-edit-imei" class="imei-price-link">Thiết lập giá</button>' : ''}
                     <button type="button" onclick="printBarcodeFromDetail('${escapeHTML(prod.code)}')" class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg font-semibold text-xs inline-flex items-center gap-1.5 transition" title="In tem mã vạch">
                         <svg class="size-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2m-12-4h12v8H6v-8z"/></svg>
                         <span>In mã</span>
@@ -7811,20 +8202,25 @@ function renderProductDetailHtml(prod) {
 
 function selectProductDetailImei(imei, prodId) {
     const prod = (KVStore.data.products || []).find(
-        (p) =>
-            p.id === prodId ||
-            p.code === currentDetailProductCode ||
-            (Array.isArray(p.imeis) && p.imeis.includes(imei))
+        (p) => p.id === prodId && p.imeis?.includes(imei)
     );
     if (!prod) return;
     document.querySelectorAll('.prod-detail-imei-btn').forEach((btn) => {
         const isMatch = btn.dataset.imei === imei;
+        btn.setAttribute('aria-pressed', String(isMatch));
         btn.classList.toggle('ring-2', isMatch);
         btn.classList.toggle('ring-[#FE9F43]', isMatch);
         btn.classList.toggle('bg-slate-100', isMatch);
     });
     const d = prod.imeiDetails?.[imei] || {};
-    const images = Array.isArray(d.images) ? d.images.map(safeMediaUrl).filter(Boolean) : [];
+    const desc = document.getElementById('prod-detail-description');
+    if (desc) {
+        desc.textContent = d.description || prod.description || '';
+        desc.parentElement.classList.toggle('hidden', !desc.textContent);
+    }
+    const images = (d.images?.length ? d.images : prod.images || [])
+        .map(safeMediaUrl)
+        .filter(Boolean);
     const videoUrl = safeMediaUrl(d.videoUrl || '');
     const condition = d.condition || '';
     const conditionDetail = d.conditionDetail || 'Chưa có tình trạng riêng cho IMEI này';
@@ -7914,149 +8310,1157 @@ function parseImeis(text) {
 
 // Product In-Stock IMEIs Modal
 let currentViewingProductImeis = null;
-
-function viewProductImeis(code) {
-    const currentBranch = getCurrentBranch();
-    const isAll = currentBranch === ALL_BRANCHES;
-    let prod;
-    if (isAll) {
-        const matches = (KVStore.data.products || []).filter((p) => p.code === code);
-        if (!matches.length) return;
-        const totalStock = matches.reduce((sum, p) => sum + (p.stock || 0), 0);
-        const allImeis = matches.flatMap((p) => p.imeis || []);
-        prod = {
-            ...matches[0],
-            stock: totalStock,
-            imeis: allImeis,
-            imeiDetails: Object.assign({}, ...matches.map((p) => p.imeiDetails || {})),
-            branch: 'Toàn bộ chi nhánh'
-        };
-    } else {
-        prod = (KVStore.data.products || []).find(
-            (p) => p.code === code && (p.branch || FALLBACK_BRANCH) === currentBranch
-        );
-    }
-    if (!prod) return;
-
-    currentViewingProductImeis = prod;
-    const modal = document.getElementById('product-imeis-modal');
-    if (!modal) return;
-
-    document.getElementById('prod-imeis-sub').textContent =
-        `${prod.name} (${prod.code}) - Tồn kho: ${prod.stock} - Chi nhánh: ${isAll ? 'Toàn bộ chi nhánh' : currentBranch}`;
-    document.getElementById('search-prod-imei').value = '';
-    renderProductImeisList();
-    modal.classList.remove('hidden');
+let imeiDraft = null;
+function formatImeiPrice(input) {
+    const price = positiveVnd(input.value);
+    if (price) input.value = formatVND(price);
 }
 
-function renderProductImeisList(searchTerm = '') {
-    const container = document.getElementById('prod-imeis-list');
-    if (!container || !currentViewingProductImeis) return;
-    container.innerHTML = '';
-
-    const prod = currentViewingProductImeis;
-    const imeis = prod.imeis || [];
-    const details =
-        prod.imeiDetails && typeof prod.imeiDetails === 'object' ? prod.imeiDetails : {};
-    let filtered = imeis;
-    if (searchTerm) {
-        filtered = imeis.filter((im) => im.toLowerCase().includes(searchTerm.toLowerCase()));
+function canEditDeviceInfo() {
+    return (
+        hasPermission('products') &&
+        imeiDraft?.context === getCurrentBranch() &&
+        getUserAllowedBranches().includes(imeiDraft.branch) &&
+        imeiDraft.branch !== ALL_BRANCHES
+    );
+}
+function canEditStockPrices() {
+    return canEditDeviceInfo() && hasPermission('posPrice');
+}
+function deviceDescription(detail) {
+    // Older machines only have inspection text. An explicitly cleared description stays empty.
+    return detail.description ?? detail.conditionDetail ?? '';
+}
+function priceSpan(prices) {
+    if (!prices.length) return '—';
+    let min = prices[0],
+        max = min;
+    for (const n of prices) {
+        min = Math.min(min, n);
+        max = Math.max(max, n);
     }
-
-    if (filtered.length === 0) {
-        container.innerHTML = renderHTML`<div class="text-center py-6 text-gray-400 italic text-[12.5px]">${searchTerm ? 'Không tìm thấy mã IMEI phù hợp' : 'Chưa có mã IMEI nào trong kho (Hãy nhập hàng để nạp mã)'}</div>`;
-    } else {
-        const list = document.createElement('div');
-        list.className = 'space-y-2';
-        filtered.forEach((im, idx) => {
-            const detail = details[im] || {};
-            const ownImages = (Array.isArray(detail.images) ? detail.images : [])
-                .map(safeMediaUrl)
-                .filter(Boolean);
-            // Máy chưa có ảnh riêng thì dùng ảnh chung của sản phẩm, có nhãn phân biệt.
-            const fallbackImages = (Array.isArray(prod.images) ? prod.images : [])
-                .map(safeMediaUrl)
-                .filter(Boolean);
-            const images = ownImages.length ? ownImages : fallbackImages;
-            const isFallback = !ownImages.length && fallbackImages.length > 0;
-            const thumb = images[0] || '';
-            const condition = detail.condition || '';
-            const conditionDetail = detail.conditionDetail || '';
-            const condBadge = condition ? getConditionBadge(condition) : '';
-            const videoCount = safeMediaUrl(detail.videoUrl) ? 1 : 0;
-
-            const item = document.createElement('div');
-            item.className =
-                'flex items-center gap-3 px-2.5 py-2 bg-white rounded-xl border border-slate-200/70 text-[12px] shadow-2xs';
-            item.innerHTML = renderHTML`
-                <span class="text-gray-400 text-[10.5px] w-4 flex-shrink-0 tabular-nums">${idx + 1}</span>
-                ${trustedHTML(
-                    thumb
-                        ? renderHTML`<button type="button" class="relative w-11 h-11 rounded-lg overflow-hidden border border-gray-200 bg-gray-50 flex-shrink-0 group cursor-pointer" data-preview="${thumb}" title="Bấm xem ảnh lớn">
-                            <img src="${thumb}" alt="Ảnh IMEI ${im}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200" />
-                            ${trustedHTML(images.length > 1 ? renderHTML`<span class="absolute bottom-0 right-0 bg-black/60 text-white text-[9px] font-bold px-1 rounded-tl">+${images.length}</span>` : '')}
-                        </button>`
-                        : renderHTML`<div class="w-11 h-11 rounded-lg border border-dashed border-gray-300 bg-gray-50 flex items-center justify-center flex-shrink-0" title="Chưa có ảnh cho máy này">
-                            <svg class="w-4 h-4 text-gray-300" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
-                        </div>`
-                )}
-                <div class="min-w-0 flex-1">
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                        <span class="font-bold text-slate-900 font-mono">${im}</span>
-                        ${trustedHTML(condBadge)}
-                        ${trustedHTML(isFallback ? renderHTML`<span class="text-[9.5px] font-semibold text-gray-500 bg-gray-100 px-1.5 py-0.2 rounded" title="Máy này chưa có ảnh riêng, đang hiển thị ảnh chung của sản phẩm">Ảnh chung</span>` : '')}
-                    </div>
-                    ${trustedHTML(conditionDetail ? renderHTML`<div class="text-[11px] text-gray-500 mt-0.5 truncate" title="${conditionDetail}">${conditionDetail}</div>` : '')}
-                    <div class="text-[10.5px] text-gray-400 mt-0.5">${images.length} ảnh${videoCount ? ' · 1 video' : ''}</div>
-                </div>
-                <button type="button" data-copy="${im}" class="text-gray-400 hover:text-[#E04F16] text-[11px] font-medium flex-shrink-0" title="Sao chép IMEI">Sao chép</button>
-            `;
-            const previewBtn = item.querySelector('[data-preview]');
-            if (previewBtn) previewBtn.onclick = () => openMediaPreview(previewBtn.dataset.preview);
-            item.querySelector('[data-copy]').addEventListener('click', () => {
-                navigator.clipboard
-                    .writeText(im)
-                    .then(() => showToast(`Đã sao chép: ${im}`, 'info'))
-                    .catch(() => showToast('Không thể sao chép.', 'warning'));
-            });
-            list.appendChild(item);
+    return min === max ? formatVND(min) : `${formatVND(min)} – ${formatVND(max)}`;
+}
+function resetImeiDraft() {
+    if (!imeiDraft || imeiDraft.saving || imeiDraft.uploading) return;
+    imeiDraft.failures.clear();
+    imeiDraft.bulk = false;
+    editorNotice();
+    imeiEl('imei-overwrite').checked = false;
+    imeiEl('imei-sort').selectedIndex = 0;
+    imeiDraft.changes.clear();
+    imeiDraft.selected.clear();
+    imeiDraft.open = null;
+    document.getElementById('prod-imeis-bulk-price').value = '';
+    document.getElementById('imei-scope').value = 'selected';
+    document.querySelectorAll('#imei-filters select').forEach((el) => (el.selectedIndex = 0));
+    filterProductImeisList();
+}
+function deviceFields(serial) {
+    return imeiDraft.changes.get(serial) || currentViewingProductImeis.imeiDetails?.[serial] || {};
+}
+// Do not mutate the product snapshot. Undefined removes an override, null is invalid input.
+function stageDevice(serial, key, value) {
+    if (!canEditDeviceInfo() || imeiDraft.saving || (key === 'salePrice' && !canEditStockPrices()))
+        return;
+    if (imeiEl('imei-transaction').dataset.kind === 'success') editorNotice();
+    imeiEl('imei-overwrite').checked = false;
+    const original = currentViewingProductImeis.imeiDetails?.[serial] || {};
+    const next = { ...deviceFields(serial) };
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+    const keys = new Set([...Object.keys(next), ...Object.keys(original)]);
+    if ([...keys].some((k) => JSON.stringify(next[k]) !== JSON.stringify(original[k])))
+        imeiDraft.changes.set(serial, next);
+    else imeiDraft.changes.delete(serial);
+}
+function deviceIssue(detail) {
+    if (detail.salePrice === null) return 'Nhập giá bán là số nguyên lớn hơn 0.';
+    if (detail.videoUrl && !safeMediaUrl(detail.videoUrl)) return 'Liên kết video không hợp lệ.';
+    return '';
+}
+// Failed uploads can belong to a machine with no other edits, even outside the filter.
+function deviceDraftIssues() {
+    const issues = new Map();
+    for (const [serial, detail] of imeiDraft.changes) {
+        const issue = deviceIssue(detail);
+        if (issue) issues.set(serial, issue);
+    }
+    for (const [serial, files] of imeiDraft.failures) {
+        if (files.length && !issues.has(serial)) {
+            issues.set(serial, `${files.length} tệp tải lỗi. Chọn Thử lại hoặc Bỏ qua.`);
+        }
+    }
+    return issues;
+}
+const imeiEl = (id) => document.getElementById(id);
+function deviceBusy() {
+    return !imeiDraft || imeiDraft.saving || imeiDraft.uploading || imeiDraft.confirming;
+}
+function editorNotice(message = '', kind = 'info') {
+    const notice = imeiEl('imei-transaction');
+    notice.textContent = message;
+    notice.dataset.kind = kind;
+    imeiEl('imei-reconcile').hidden = kind !== 'pending';
+}
+function clearDeviceSelection() {
+    imeiDraft.selected.clear();
+    imeiDraft.bulk = false;
+    imeiEl('imei-scope').value = 'selected';
+    imeiEl('prod-imeis-bulk-price').value = '';
+    filterProductImeisList();
+}
+async function discardDevices(serial) {
+    if (deviceBusy()) return;
+    const draft = imeiDraft;
+    if (serial ? !draft.changes.has(serial) : !draft.changes.size) return;
+    draft.confirming = true;
+    try {
+        const ok = await askAction({
+            title: serial ? `Khôi phục ${serial}?` : `Hủy thay đổi của ${draft.changes.size} máy?`,
+            message:
+                'Giá, ảnh và thông tin chưa lưu sẽ bị bỏ. Dữ liệu đã lưu trong kho không thay đổi.',
+            confirmText: serial ? 'Khôi phục máy' : 'Hủy tất cả thay đổi'
         });
-        container.appendChild(list);
+        if (!ok || draft !== imeiDraft) return;
+        if (serial) {
+            draft.open = null;
+            draft.changes.delete(serial);
+            draft.failures.delete(serial);
+            filterProductImeisList();
+            focusDevice(serial);
+        } else {
+            resetImeiDraft();
+            imeiEl('search-prod-imei').focus();
+        }
+    } finally {
+        draft.confirming = false;
     }
+}
+function formatDevicePrice(input) {
+    const raw = input.value.trim();
+    if (!raw || (!/^\d+(?:\.\d{3})*$/.test(raw) && !input.dataset.formatted)) return;
+    if (!/^[\d.]+$/.test(raw)) return;
+    const clean = raw.replaceAll('.', '');
+    const value = positiveVnd(clean);
+    if (!value) return;
+    const caret = input.selectionStart ?? raw.length;
+    const right = raw.slice(caret).replace(/\D/g, '').length;
+    input.value = formatVND(value);
+    input.dataset.formatted = '1';
+    let pos = input.value.length;
+    let n = 0;
+    while (pos > 0 && n < right) {
+        if (/\d/.test(input.value[--pos])) n++;
+    }
+    input.setSelectionRange(pos, pos);
+}
+function copyDeviceSerials(scope) {
+    const serials =
+        scope === 'all'
+            ? currentViewingProductImeis.imeis
+            : scope === 'selected'
+              ? [...imeiDraft.selected]
+              : imeiResults();
+    if (!serials.length) return showToast('Không có máy để sao chép.', 'warning');
+    return copyTextToClipboard(serials.join('\n'), `Đã sao chép ${serials.length} Serial.`);
+}
+function devicePopover(id) {
+    for (const name of ['filters', 'copies', 'summary']) {
+        const el = imeiEl('imei-' + name);
+        const btn = imeiEl('imei-' + (name === 'filters' ? 'filter' : name) + '-toggle');
+        const open = id === name && el.hidden;
+        el.hidden = !open;
+        btn.setAttribute('aria-expanded', String(open));
+    }
+}
+function devicePanelClose() {
+    if (imeiDraft.bulk) {
+        closeDeviceBulk();
+        return true;
+    }
+    for (const name of ['filters', 'copies', 'summary']) {
+        const el = imeiEl('imei-' + name);
+        if (!el.hidden) {
+            devicePopover('');
+            imeiEl('imei-' + (name === 'filters' ? 'filter' : name) + '-toggle').focus();
+            return true;
+        }
+    }
+    if (imeiDraft.open) {
+        editDevice(imeiDraft.open);
+        return true;
+    }
+    return false;
+}
+function closeDeviceBulk() {
+    const dialog = imeiEl('prod-imeis-bulk-price-wrap');
+    if (dialog.open) dialog.close();
+    dialog.classList.add('hidden');
+    imeiDraft.bulk = false;
+    imeiEl('imei-overwrite').checked = false;
+    imeiEl('prod-imeis-bulk-price').value = '';
+    imeiEl('imei-bulk-toggle').focus();
+}
+function toggleDeviceBulk() {
+    if (deviceBusy() || !canEditStockPrices()) return;
+    if (imeiDraft.bulk) return closeDeviceBulk();
+    devicePopover('');
+    const dialog = imeiEl('prod-imeis-bulk-price-wrap');
+    imeiDraft.bulk = true;
+    imeiEl('imei-scope').value = imeiDraft.selected.size ? 'selected' : 'filtered';
+    imeiEl('imei-overwrite').checked = false;
+    imeiEl('imei-bulk-details').open = false;
+    imeiEl('imei-bulk-product').textContent =
+        `${currentViewingProductImeis.name} · ${imeiDraft.branch}`;
+    dialog.oncancel = (e) => {
+        e.preventDefault();
+        closeDeviceBulk();
+    };
+    dialog.onkeydown = (e) => {
+        e.stopPropagation();
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') e.preventDefault();
+    };
+    imeiEl('imei-bulk-form').onsubmit = (e) => {
+        e.preventDefault();
+        applyBulkImeiSalePrice();
+    };
+    dialog.classList.remove('hidden');
+    refreshBulk();
+    dialog.showModal?.();
+    imeiEl('prod-imeis-bulk-price').focus();
+}
+function deviceKeys(event) {
+    if (event.isComposing || !imeiDraft || !imeiEl('action-dialog').classList.contains('hidden'))
+        return;
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        if (!deviceBusy() && !imeiEl('imei-save').disabled) saveImeiDraft();
+        return;
+    }
+    if (event.key === 'Enter' && event.target.id === 'search-prod-imei') {
+        event.preventDefault();
+        filterProductImeisList();
+        if (imeiDraft.visible.length === 1)
+            focusDevice(imeiDraft.visible[0], '[data-imei-sale-price]');
+    }
+}
 
-    const countText = document.getElementById('prod-imeis-count-text');
-    if (countText) {
-        const withPhoto = imeis.filter((im) => (details[im]?.images || []).length > 0).length;
-        countText.textContent = `Tổng cộng: ${imeis.length} mã IMEI (Hiển thị ${filtered.length}) · ${withPhoto}/${imeis.length} máy có ảnh riêng`;
+function quickDeviceFilter(key, value) {
+    clearDeviceFilters(false);
+    imeiEl('imei-filter-' + key).value = value;
+    devicePopover('');
+    filterProductImeisList();
+}
+function refreshImeiControls() {
+    const { selected, changes, owners, uploading } = imeiDraft;
+    const visible = imeiResults();
+    imeiDraft.visible = visible;
+    const count = visible.filter((im) => selected.has(im)).length;
+    const check = imeiEl('imei-select-visible');
+    if (check) {
+        check.checked = count > 0 && count === visible.length;
+        check.indeterminate = count > 0 && count < visible.length;
     }
+    const options = imeiEl('imei-scope').options,
+        all = currentViewingProductImeis.imeis || [];
+    options[0].textContent = `Máy đã chọn (${selected.size})`;
+    options[1].textContent = `Kết quả lọc (${visible.length})`;
+    options[2].textContent = `Toàn bộ tồn kho (${all.length})`;
+    const save = imeiEl('imei-save'),
+        reset = imeiEl('imei-reset');
+    const invalid = [...deviceDraftIssues()];
+    save.hidden = !canEditDeviceInfo();
+    reset.hidden = save.hidden || !changes.size;
+    save.disabled = !changes.size || !!invalid.length || !!uploading || imeiDraft.saving;
+    reset.disabled = !!uploading || !changes.size;
+    save.textContent = imeiDraft.saving ? 'Đang lưu…' : `Lưu thay đổi (${changes.size})`;
+    const hidden = changes.size - visible.filter((im) => changes.has(im)).length;
+    const message = uploading
+        ? imeiDraft.progress || 'Đang tải tệp…'
+        : invalid.length
+          ? `${invalid[0][0]}: ${invalid[0][1]}`
+          : changes.size
+            ? `${changes.size} máy chưa lưu${hidden ? ` · ${hidden} ngoài bộ lọc` : ''}`
+            : '';
+    imeiEl('imei-price-status').textContent = message;
+    imeiEl('imei-error-link').hidden = !invalid.length;
+    imeiEl('imei-error-link').textContent = `Xem lỗi (${invalid.length})`;
+    imeiEl('imei-rights').textContent = canEditStockPrices()
+        ? ''
+        : imeiDraft.branch === ALL_BRANCHES
+          ? 'Chỉ xem · Chọn kho để chỉnh sửa'
+          : canEditDeviceInfo()
+            ? 'Chỉ xem giá · Được sửa thông tin'
+            : 'Chỉ xem';
+    const photos = all.filter((im) => deviceFields(im).images?.length).length;
+    const own = all.filter((im) => deviceFields(im).salePrice != null).length;
+    const prices = all.map((im) => deviceFields(im).salePrice ?? owners.get(im).price ?? 0);
+    const low = all.filter((im, i) => prices[i] < owners.get(im).costPrice).length;
+    imeiEl('imei-low').textContent = `${low} dưới giá vốn`;
+    imeiEl('imei-low').hidden = !low;
+    imeiEl('imei-summary-price').textContent = prices.length ? priceSpan(prices) + ' đ' : '—';
+    imeiEl('imei-summary-private').textContent = `${own}/${all.length} máy`;
+    imeiEl('imei-photos').textContent = `${photos}/${all.length} máy`;
+    imeiEl('prod-imeis-count-text').textContent =
+        `${visible.length}/${all.length} máy · ${photos}/${all.length} máy có ảnh riêng${selected.size ? ` · Chọn ${selected.size}` : ''}`;
+    refreshBulk();
+}
+async function reconcileDevices() {
+    const d = imeiDraft;
+    if (deviceBusy() || KVStore._sending || KVStore._reconciling) return;
+    d.saving = true;
+    imeiEl('imei-editor-fields').disabled = true;
+    try {
+        await KVStore.syncToDatabase();
+        const live = KVStore.data.products.find(
+            (p) =>
+                p.id === currentViewingProductImeis.id && (p.branch || FALLBACK_BRANCH) === d.branch
+        );
+        if (d !== imeiDraft) return;
+        if (KVStore.pending().length) {
+            editorNotice('Chưa xác nhận được giao dịch.', 'pending');
+            return;
+        }
+        if (
+            live &&
+            [...d.changes].every(
+                ([im, detail]) =>
+                    live.imeis.includes(im) &&
+                    JSON.stringify(live.imeiDetails?.[im]) === JSON.stringify(detail)
+            )
+        ) {
+            currentViewingProductImeis = copyData(live);
+            d.owners = new Map(live.imeis.map((im) => [im, currentViewingProductImeis]));
+            d.saving = false;
+            resetImeiDraft();
+            editorNotice('Đã xác nhận dữ liệu trong kho.', 'success');
+        } else editorNotice('Chưa xác nhận được thay đổi. Kiểm tra giá và thử lưu lại.', 'error');
+    } catch (error) {
+        editorNotice(`Chưa xác nhận: ${error.message}`, 'pending');
+    } finally {
+        d.saving = false;
+        imeiEl('imei-editor-fields').disabled = false;
+        imeiEl('search-prod-imei').focus();
+    }
+}
+
+function viewProductImeis(code, selectedSerial, localBranch = getCurrentBranch()) {
+    const context = getCurrentBranch(),
+        allowed = getUserAllowedBranches();
+    const isAll = localBranch === ALL_BRANCHES;
+    if (localBranch !== context && (context !== ALL_BRANCHES || !allowed.includes(localBranch)))
+        return;
+    const matches = KVStore.data.products.filter(
+        (p) => p.code === code && (isAll || (p.branch || FALLBACK_BRANCH) === localBranch)
+    );
+    if (!matches.length) return;
+    const prod = copyData(matches[0]);
+    const owners = new Map();
+    for (const p of matches) for (const im of p.imeis || []) owners.set(im, p);
+    if (isAll) {
+        prod.imeis = [...owners.keys()];
+        prod.stock = prod.imeis.length;
+        prod.imeiDetails = Object.fromEntries(
+            prod.imeis.map((im) => [im, owners.get(im).imeiDetails?.[im] || {}])
+        );
+        prod.branch = ALL_BRANCHES;
+    } else for (const im of prod.imeis || []) owners.set(im, prod);
+    currentViewingProductImeis = prod;
+    imeiDraft = {
+        branch: localBranch,
+        context,
+        selected: new Set(),
+        changes: new Map(),
+        failures: new Map(),
+        owners,
+        visible: [],
+        saving: false,
+        uploading: false,
+        bulk: false
+    };
+    const modal = imeiEl('product-imeis-modal');
+    const picker = imeiEl('imei-editor-branch');
+    picker.parentElement.classList.toggle(
+        'hidden',
+        context !== ALL_BRANCHES || !hasPermission('products')
+    );
+    if (context === ALL_BRANCHES) {
+        const names = new Set(
+            KVStore.data.products
+                .filter((p) => p.code === code && p.imeis?.length)
+                .map((p) => p.branch || FALLBACK_BRANCH)
+                .filter((name) => allowed.includes(name))
+        );
+        picker.replaceChildren(new Option('Tất cả · chỉ xem', ALL_BRANCHES));
+        for (const name of names) picker.add(new Option(name, name));
+        picker.value = localBranch;
+        picker.onchange = async () => {
+            const target = picker.value;
+            picker.value = localBranch;
+            if (
+                deviceBusy() ||
+                target === localBranch ||
+                (!names.has(target) && target !== ALL_BRANCHES)
+            )
+                return;
+            const draft = imeiDraft;
+            if (
+                draft.changes.size &&
+                !(await askAction({
+                    title: `Bỏ thay đổi của ${draft.changes.size} máy?`,
+                    message:
+                        'Chỉ chuyển kho trong bảng thiết lập. Các chỉnh sửa chưa lưu của kho này sẽ bị bỏ.',
+                    confirmText: 'Bỏ thay đổi và chuyển'
+                }))
+            )
+                return;
+            if (imeiDraft === draft) viewProductImeis(code, selectedSerial, target);
+        };
+    }
+    const cover = imeiEl('imei-cover');
+    const src = safeMediaUrl(prod.images?.[0]);
+    cover.hidden = !src;
+    if (src) cover.src = src;
+    else cover.removeAttribute('src');
+    imeiEl('imei-product-name').textContent = prod.name;
+    imeiEl('prod-imeis-sub').textContent = `${prod.code} · ${localBranch} · Tồn kho: ${prod.stock}`;
+    imeiEl('imei-common-price').textContent =
+        priceSpan(matches.map((p) => Number(p.price) || 0)) + ' đ';
+    imeiEl('imei-avg-cost').textContent = isAll
+        ? 'Theo chi nhánh'
+        : hasPermission('products')
+          ? formatVND(prod.costPrice) + ' đ'
+          : '—';
+    modal.onkeydown = deviceKeys;
+    const search = imeiEl('search-prod-imei');
+    search.value = selectedSerial && prod.imeis.includes(selectedSerial) ? selectedSerial : '';
+    imeiEl('imei-filters').onchange = filterProductImeisList;
+    imeiEl('imei-scope').onchange = () => {
+        imeiEl('imei-overwrite').checked = false;
+        refreshBulk();
+    };
+    imeiEl('prod-imeis-bulk-price').oninput = (e) => {
+        formatDevicePrice(e.target);
+        refreshBulk();
+    };
+    imeiEl('imei-overwrite').onchange = refreshBulk;
+    devicePopover('');
+    resetImeiDraft();
+    modal.classList.remove('hidden');
+    if (search.value && canEditStockPrices()) focusDevice(selectedSerial, '[data-imei-sale-price]');
+    else if (!window.matchMedia?.('(max-width: 700px)').matches) search.focus();
+}
+
+function bindDevicePrice(priceInput, onChange) {
+    // An editor opened from a specific serial may already have focus before the first click.
+    let firstClick = false;
+    priceInput.onfocus = () => {
+        if (priceInput.readOnly) return;
+        firstClick = true;
+        priceInput.select();
+    };
+    // Chrome can collapse an existing selection after click. Prevent the caret
+    // move only on the first primary press in an already focused editor.
+    priceInput.onmousedown = (event) => {
+        if (firstClick && event.button === 0 && document.activeElement === priceInput) {
+            event.preventDefault();
+        }
+    };
+    priceInput.onclick = () => {
+        if (firstClick) priceInput.select();
+        firstClick = false;
+    };
+    priceInput.onkeydown = (event) => {
+        firstClick = false;
+        if (event.key !== 'Enter' || event.isComposing) return;
+        event.preventDefault();
+        if (priceInput.closest('#imei-info')) {
+            imeiEl('imei-info').querySelector('[data-field=description]').focus();
+            return;
+        }
+        const inputs = [...imeiEl('prod-imeis-list').querySelectorAll('[data-imei-sale-price]')];
+        const i = inputs.indexOf(priceInput);
+        const next = inputs[i + (event.shiftKey ? -1 : 1)];
+        if (next) next.focus();
+        else if (!imeiEl('imei-save').disabled) imeiEl('imei-save').focus();
+        else priceInput.blur();
+    };
+    priceInput.oninput = priceInput.onchange = (event) => {
+        firstClick = false;
+        formatDevicePrice(priceInput, event);
+        onChange();
+    };
+    priceInput.onblur = () => formatImeiPrice(priceInput);
+}
+// Always compute the scope from the draft, including edits that still have focus.
+function imeiResults() {
+    const { owners, changes } = imeiDraft;
+    const query = imeiEl('search-prod-imei').value.trim().toLowerCase();
+    const all = currentViewingProductImeis.imeis || [];
+    const exact = query && all.find((im) => im.toLowerCase() === query);
+    const choose = (id) => imeiEl('imei-filter-' + id).value;
+    const source = choose('price'),
+        media = choose('media'),
+        text = choose('text'),
+        state = choose('state');
+    const flags = [source, media, text, state].filter(Boolean).length;
+    imeiEl('imei-filter-toggle').textContent = flags ? `Bộ lọc (${flags})` : 'Bộ lọc';
+    imeiEl('imei-clear').hidden = !(flags || query);
+    const price = (im) => deviceFields(im).salePrice ?? owners.get(im).price ?? 0;
+    const issues = state === 'error' ? deviceDraftIssues() : null;
+    const found = all.filter((im) => {
+        const d = deviceFields(im),
+            owner = owners.get(im);
+        if (exact ? im !== exact : !im.toLowerCase().includes(query)) return false;
+        if (source && (d.salePrice === null || (source === 'own') !== (d.salePrice != null)))
+            return false;
+        if (media && (media === 'photo') !== !!d.images?.length) return false;
+        if (text && (text === 'text') !== !!deviceDescription(d).trim()) return false;
+        if (state === 'dirty' && !changes.has(im)) return false;
+        if (state === 'low' && !(price(im) < owner.costPrice)) return false;
+        if (issues && !issues.has(im)) return false;
+        return true;
+    });
+    const sort = imeiEl('imei-sort').value;
+    if (sort === 'serial') found.sort((a, b) => a.localeCompare(b, 'vi', { numeric: true }));
+    else if (sort) found.sort((a, b) => (price(a) - price(b)) * (sort === 'asc' ? 1 : -1));
+    return found;
+}
+function clearDeviceFilters(render = true) {
+    imeiEl('search-prod-imei').value = '';
+    imeiEl('imei-filters')
+        .querySelectorAll('select')
+        .forEach((el) => (el.selectedIndex = 0));
+    if (render) filterProductImeisList();
+}
+function deviceRow(serial) {
+    return [...imeiEl('prod-imeis-list').querySelectorAll('.device-row')].find(
+        (el) => el.dataset.serial === serial
+    );
+}
+function focusDevice(serial, selector = '[data-serial-link]') {
+    const el = deviceRow(serial)?.querySelector(selector) || imeiEl('search-prod-imei');
+    el.focus({ preventScroll: true });
+    el.scrollIntoView?.({ block: 'nearest' });
+}
+function editDevice(serial) {
+    if (deviceBusy() || imeiDraft.bulk) return;
+    const d = imeiDraft;
+    const list = imeiEl('prod-imeis-list');
+    const top = d.open && !list.clientHeight ? d.listTop : list.scrollTop;
+    d.listTop = top || 0;
+    devicePopover('');
+    d.open = d.open === serial ? null : serial;
+    filterProductImeisList();
+    imeiEl('prod-imeis-list').scrollTop = d.listTop;
+    if (!imeiEl('imei-info').hidden) {
+        imeiEl('imei-info').scrollTop = 0;
+        imeiEl('imei-info').querySelector('.device-panel-top').focus({ preventScroll: true });
+    } else focusDevice(serial);
+}
+function showDeviceError() {
+    const im = deviceDraftIssues().keys().next().value;
+    if (!im || deviceBusy()) return;
+    const detail = deviceFields(im);
+    clearDeviceFilters(false);
+    devicePopover('');
+    imeiEl('search-prod-imei').value = im;
+    imeiDraft.listTop = imeiEl('prod-imeis-list').scrollTop;
+    imeiDraft.open = detail.salePrice === null ? null : im;
+    filterProductImeisList();
+    const input = imeiDraft.open
+        ? imeiEl('imei-info').querySelector(
+              deviceIssue(detail) ? '[data-field=videoUrl]' : '[data-failed] button'
+          )
+        : deviceRow(im)?.querySelector('[data-imei-sale-price]');
+    input?.focus();
+    input?.scrollIntoView?.({ block: 'center' });
+}
+function renderProductImeisList() {
+    const container = imeiEl('prod-imeis-list'),
+        prod = currentViewingProductImeis;
+    if (!container || !prod || !imeiDraft) return;
+    const { owners, selected, changes } = imeiDraft;
+    const editable = canEditStockPrices();
+    const filtered = imeiResults();
+    const price = (im) => deviceFields(im).salePrice ?? owners.get(im).price ?? 0;
+    imeiDraft.visible = filtered;
+
+    const panel = imeiEl('imei-info');
+    panel.replaceChildren();
+    if (!filtered.includes(imeiDraft.open)) imeiDraft.open = null;
+    panel.hidden = !imeiDraft.open;
+    container.replaceChildren();
+    if (!filtered.length) {
+        container.innerHTML = renderHTML`<p class="device-empty">${prod.imeis.length ? 'Không có máy phù hợp với bộ lọc.' : 'Chưa có IMEI tồn kho.'}</p>`;
+    } else {
+        const table = document.createElement('table');
+        table.setAttribute('aria-label', 'Giá bán và thông tin từng máy');
+        table.innerHTML = `<thead><tr><th><label class="unit-select"><input type="checkbox" id="imei-select-visible" aria-label="Chọn các máy đang hiển thị"></label></th><th>Ảnh</th><th>IMEI / Serial</th><th>Mô tả sản phẩm</th><th>Giá bán (đ)</th></tr></thead>`;
+        const list = table.createTBody();
+        const selectAll = table.querySelector('input');
+        selectAll.disabled = !editable;
+        selectAll.onchange = () => {
+            imeiEl('imei-overwrite').checked = false;
+            for (const im of imeiResults())
+                if (selectAll.checked) selected.add(im);
+                else selected.delete(im);
+            filterProductImeisList();
+            imeiEl('imei-select-visible')?.focus();
+        };
+        filtered.forEach((im) => {
+            const owner = owners.get(im);
+            const currentPrice = stockImeiPrice(owner, im);
+            const d = deviceFields(im);
+            const open = imeiDraft.open === im;
+            const item = list.insertRow();
+            item.className = 'device-row';
+            item.dataset.serial = im;
+            if (imeiDraft.branch === ALL_BRANCHES)
+                item.dataset.branch = owner.branch || FALLBACK_BRANCH;
+            item.dataset.open = String(open);
+            item.innerHTML = renderHTML`<td><label class="unit-select"><input type="checkbox" aria-label="Chọn ${im}"></label></td>
+            <td><button class="device-thumb" type="button" aria-label="Xem ảnh ${im}"></button></td>
+            <td><div class="device-serial"><button type="button" data-serial-link aria-expanded="${open}" aria-controls="imei-info">${im}</button><button type="button" data-copy title="Sao chép Serial" aria-label="Sao chép ${im}"><svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.7"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M15 6V5a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2h1"/></svg></button></div><small data-photo-count></small></td>
+            <td><span data-description></span></td>
+            <td><div class="unit-price"><input type="text" inputmode="numeric" data-imei-sale-price="${im}" aria-label="Giá bán IMEI ${im}"><div class="unit-price-foot"><small data-source></small><button type="button" data-default>Xóa giá riêng</button></div><small data-warning></small></div></td>`;
+
+            const box = item.querySelector('input[type=checkbox]');
+            const priceInput = item.querySelector('[data-imei-sale-price]');
+            const priceBox = item.querySelector('.unit-price');
+            const displayPrice = document.createElement('strong');
+            const useDefault = item.querySelector('[data-default]');
+            const serialLink = item.querySelector('[data-serial-link]');
+            const description = item.querySelector('[data-description]');
+            const thumb = item.querySelector('.device-thumb');
+            box.disabled = priceInput.readOnly = !editable;
+            if (!editable) {
+                priceInput.setAttribute('aria-disabled', 'true');
+                priceInput.title =
+                    imeiDraft.branch === ALL_BRANCHES
+                        ? 'Chọn một kho để sửa giá'
+                        : 'Cần quyền sửa giá bán';
+            }
+            box.checked = selected.has(im);
+            box.onchange = () => {
+                if (box.checked) selected.add(im);
+                else selected.delete(im);
+                imeiEl('imei-overwrite').checked = false;
+                imeiEl('imei-scope').value = 'selected';
+                refreshImeiControls();
+            };
+            item.querySelector('[data-copy]').onclick = () =>
+                copyTextToClipboard(im, 'Đã sao chép Serial.');
+            serialLink.onclick = () => editDevice(im);
+            item.onclick = (event) => {
+                if (
+                    event.target.closest('button, input, label, a') ||
+                    event.target.closest('td') === item.cells[0]
+                )
+                    return;
+                editDevice(im);
+            };
+            const paint = () => {
+                const detail = deviceFields(im);
+                const img = detail.images?.length ? detail.images : owner.images || [];
+                const url = safeMediaUrl(img[0]);
+                if (thumb.dataset.url !== url) {
+                    thumb.dataset.url = url;
+                    thumb.innerHTML = url ? renderHTML`<img alt="Ảnh ${im}" src="${url}">` : '＋';
+                    thumb.setAttribute('aria-label', url ? `Xem ảnh ${im}` : `Thông tin máy ${im}`);
+                    thumb.onclick = url ? () => openMediaPreview(url) : serialLink.onclick;
+                }
+                item.dataset.edited = String(changes.has(im));
+                item.querySelector('[data-photo-count]').textContent =
+                    (item.dataset.branch ? `${item.dataset.branch} · ` : '') +
+                    (detail.images?.length
+                        ? `${detail.images.length} ảnh riêng`
+                        : img.length
+                          ? 'Ảnh chung'
+                          : 'Chưa có ảnh');
+                const text = deviceDescription(detail);
+                description.textContent = text || '—';
+                description.title = text;
+                const invalid = detail.salePrice === null;
+                displayPrice.textContent = invalid ? 'Chưa có giá' : formatVND(price(im)) + ' đ';
+                priceInput.setAttribute('aria-invalid', String(invalid));
+                const before =
+                    price(im) !== currentPrice ? ` · Cũ: ${formatVND(currentPrice)}` : '';
+                priceBox.querySelector('[data-source]').dataset.own = String(
+                    detail.salePrice != null
+                );
+                priceBox.querySelector('[data-source]').textContent =
+                    (detail.salePrice != null ? 'Giá riêng' : 'Giá chung') + before;
+                priceBox.querySelector('[data-warning]').textContent = invalid
+                    ? 'Giá phải lớn hơn 0'
+                    : price(im) < owner.costPrice
+                      ? `Dưới giá vốn ${formatVND(owner.costPrice - price(im))} đ`
+                      : '';
+                useDefault.hidden = !editable || detail.salePrice === undefined || !owner.price;
+                const undo = open && panel.querySelector('[data-undo]');
+                if (undo) undo.disabled = !changes.has(im);
+            };
+            priceInput.value = d.salePrice === null ? '' : formatVND(price(im));
+            bindDevicePrice(priceInput, () => {
+                if (!canEditStockPrices()) return;
+                const value = positiveVnd(priceInput.value);
+                const initial = prod.imeiDetails?.[im]?.salePrice;
+                stageDevice(im, 'salePrice', value === currentPrice ? initial : value);
+                paint();
+                refreshImeiControls();
+            });
+            useDefault.onclick = () => {
+                stageDevice(im, 'salePrice', undefined);
+                priceInput.value = formatVND(owner.price);
+                paint();
+                refreshImeiControls();
+            };
+            paint();
+            if (open) {
+                priceBox.replaceWith(displayPrice);
+                buildDevicePanel(panel, im, owner, paint, priceBox);
+            }
+        });
+        container.appendChild(table);
+    }
+    refreshImeiControls();
+}
+
+function buildDevicePanel(panel, serial, owner, paint, priceBox) {
+    const draft = imeiDraft;
+    const initial = deviceFields(serial);
+    const editable = canEditDeviceInfo();
+    panel.innerHTML = renderHTML`<div class="device-panel-top" tabindex="-1"><button type="button" data-done aria-label="Quay lại danh sách máy"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg></button><div><small>Thông tin máy${draft.branch === ALL_BRANCHES ? ' · ' + (owner.branch || FALLBACK_BRANCH) : ''}</small><strong>${serial}</strong></div></div>
+    <div class="device-pricing"><label for="device-current-price">Giá bán (đ)</label></div>
+    <fieldset class="device-form">
+        <section><div class="device-media-head"><strong data-image-count>Ảnh thực tế</strong>
+        <button type="button" data-shoot>Chụp ảnh</button><input data-camera type="file" accept="image/*" capture="environment" hidden><button type="button" data-add>＋ Thêm ảnh</button><input data-files type="file" multiple accept="image/*" hidden></div>
+        <div class="device-gallery"></div><small>Kéo thả để thêm hoặc sắp xếp · Tối đa 20 ảnh · Ảnh đầu làm bìa</small>
+        <label>Video sản phẩm<input type="text" data-field="videoUrl" maxlength="500" placeholder="Dán liên kết video"></label>
+        <small>MP4, WebM, MOV · tối đa 10 MB</small><video data-video-preview hidden controls preload="metadata"></video><button type="button" data-video>Tải video lên</button><input type="file" accept="video/mp4,video/webm,video/quicktime" data-video-file hidden>
+        <button type="button" data-remove-video>Gỡ video</button><a data-watch target="_blank" rel="noopener noreferrer">Xem video</a></section>
+        <section><label>Mô tả sản phẩm<output></output><textarea data-field="description" rows="4" maxlength="5000" placeholder="Ngoại hình, pin, phụ kiện đi kèm…"></textarea></label></section>
+    </fieldset><div class="device-actions"><span role="status" data-media-status></span><div data-failed></div><button type="button" data-undo>Khôi phục máy này</button></div>
+    <details class="unit-history"><summary>Lịch sử giá bán</summary><div role="status"></div></details>`;
+    const get = (s) => panel.querySelector(s);
+    get('fieldset').disabled = !editable;
+    get('[data-undo]').hidden = !editable;
+    get('[data-undo]').disabled = !draft.changes.has(serial);
+    get('[data-undo]').onclick = () => discardDevices(serial);
+    get('[data-done]').onclick = () => editDevice(serial);
+    priceBox.querySelector('input').id = 'device-current-price';
+    get('.device-pricing').appendChild(priceBox);
+    const history = get('.unit-history');
+    history.hidden = !hasPermission('products');
+    history.ontoggle = () => {
+        if (history.open) loadDeviceHistory(history, owner.id, serial);
+    };
+    const watch = get('[data-watch]');
+    const updateVideo = () => {
+        const url = safeMediaUrl(deviceFields(serial).videoUrl);
+        watch.hidden = !url;
+        const preview = get('[data-video-preview]');
+        const show = !!url && /^\/uploads\/.*\.(mp4|mov|webm)$/i.test(url);
+        preview.hidden = !show;
+        if (show && preview.getAttribute('src') !== url) preview.src = url;
+        if (!show) preview.removeAttribute('src');
+        if (url) watch.href = url;
+        else watch.removeAttribute('href');
+        get('[data-remove-video]').hidden = !deviceFields(serial).videoUrl;
+        get('[data-field=videoUrl]').setAttribute(
+            'aria-invalid',
+            String(!!deviceFields(serial).videoUrl && !url)
+        );
+    };
+    function change(key, value) {
+        stageDevice(serial, key, value);
+        paint();
+        refreshImeiControls();
+        updateVideo();
+    }
+    panel.querySelectorAll('[data-field]').forEach((input) => {
+        const key = input.dataset.field;
+        input.value = initial[key] || '';
+        if (key === 'description' && initial.description == null && initial.conditionDetail) {
+            input.placeholder = `Kiểm định cũ: ${initial.conditionDetail}`;
+        }
+        const counter = input.parentElement.querySelector('output');
+        if (counter) counter.textContent = `${input.value.length}/${input.maxLength}`;
+        input.oninput = input.onchange = () => {
+            if (counter) counter.textContent = `${input.value.length}/${input.maxLength}`;
+            const value = key === 'videoUrl' ? input.value.trim() : input.value;
+            if (key === 'description') {
+                const saved = owner.imeiDetails?.[serial] || {};
+                const text = value.trim() ? value : '';
+                change(key, text === (saved.description || '') ? saved.description : text);
+                return;
+            }
+            change(key, value.trim() ? value : undefined);
+        };
+    });
+    get('[data-remove-video]').onclick = () => {
+        get('[data-field=videoUrl]').value = '';
+        change('videoUrl', undefined);
+    };
+    updateVideo();
+    const images = () => [...(deviceFields(serial).images || [])];
+    const setImages = (urls) => {
+        change('images', urls.length ? urls : undefined);
+        renderGallery();
+    };
+    const files = get('[data-files]');
+    const video = get('[data-video-file]');
+    let replaceAt = null;
+    const choose = (index) => {
+        replaceAt = index;
+        files.multiple = index === null;
+        files.click();
+    };
+    get('[data-add]').onclick = () => choose(null);
+    get('[data-video]').onclick = () => video.click();
+
+    const feedback = get('[data-media-status]');
+    const failures = draft.failures.get(serial) || [];
+    draft.failures.set(serial, failures);
+    function failedFiles() {
+        const area = get('[data-failed]');
+        area.replaceChildren();
+        for (const entry of failures) {
+            const line = document.createElement('div');
+            line.innerHTML = renderHTML`<span>${entry.file.name}: ${entry.error}</span> <button type="button">Thử lại</button> <button type="button">Bỏ qua</button>`;
+            const [retry, skip] = line.querySelectorAll('button');
+            skip.onclick = () => {
+                failures.splice(failures.indexOf(entry), 1);
+                failedFiles();
+                refreshImeiControls();
+            };
+            retry.onclick = () => {
+                skip.onclick();
+                return uploadFiles([entry.file], entry.video, entry.replace);
+            };
+            area.appendChild(line);
+        }
+    }
+    failedFiles();
+    async function uploadFiles(chosen, isVideo, replace = null) {
+        if (!chosen.length || draft !== imeiDraft || deviceBusy() || !canEditDeviceInfo()) return;
+        const fields = imeiEl('imei-editor-fields');
+        fields.disabled = draft.uploading = true;
+        let succeeded = 0;
+        try {
+            for (const [index, file] of chosen.entries()) {
+                draft.progress = `Đang tải ${index + 1}/${chosen.length} · ${file.name}`;
+                feedback.textContent = draft.progress;
+                refreshImeiControls();
+                try {
+                    if (!file.type.startsWith(isVideo ? 'video/' : 'image/'))
+                        throw Error('Sai định dạng tệp.');
+                    if (isVideo && file.size > 10 * 1024 * 1024) throw Error('Video vượt 10 MB.');
+                    if (!isVideo && !replace && images().length >= 20)
+                        throw Error('Mỗi máy tối đa 20 ảnh.');
+                    if (replace && !images().includes(replace))
+                        throw Error('Ảnh gốc đã bị thay hoặc xóa.');
+                    const url = await uploadMediaFile(file);
+                    if (draft !== imeiDraft || !canEditDeviceInfo()) return;
+                    if (!safeMediaUrl(url)) throw Error('Đường dẫn tệp không hợp lệ.');
+                    if (isVideo) {
+                        get('[data-field=videoUrl]').value = url;
+                        change('videoUrl', url);
+                    } else {
+                        const next = images();
+                        if (replace) next[next.indexOf(replace)] = url;
+                        else next.push(url);
+                        setImages(next);
+                    }
+                    succeeded++;
+                } catch (error) {
+                    failures.push({
+                        file,
+                        video: isVideo,
+                        replace,
+                        error: error.message || 'Không tải được tệp.'
+                    });
+                }
+            }
+            feedback.textContent = `Đã thêm ${succeeded}/${chosen.length} tệp vào bản nháp.`;
+            failedFiles();
+        } finally {
+            draft.progress = '';
+            draft.uploading = false;
+            fields.disabled = false;
+            if (draft === imeiDraft) refreshImeiControls();
+        }
+    }
+    function upload(input, isVideo) {
+        const chosen = Array.from(input.files || []);
+        input.value = '';
+        const replace = input === files && replaceAt !== null ? images()[replaceAt] : null;
+        replaceAt = null;
+        return uploadFiles(chosen, isVideo, replace);
+    }
+    files.onchange = () => upload(files, false);
+    video.onchange = () => upload(video, true);
+    get('[data-camera]').onchange = (e) => upload(e.target, false);
+    get('[data-shoot]').onclick = () => get('[data-camera]').click();
+    const gallery = get('.device-gallery');
+    gallery.ondragover = (e) => {
+        e.preventDefault();
+        gallery.classList.add('over');
+    };
+    gallery.ondragleave = () => gallery.classList.remove('over');
+    gallery.ondrop = (e) => {
+        e.preventDefault();
+        gallery.classList.remove('over');
+        if (!editable || deviceBusy()) return;
+        const dropped = Array.from(e.dataTransfer.files);
+        if (dropped.length) return uploadFiles(dropped, false);
+        const from = e.dataTransfer.getData('application/x-nkiot-photo');
+        const cards = [...gallery.children];
+        const to = cards.findIndex((c) => c.contains(e.target));
+        const list = images();
+        if (/^\d+$/.test(from) && +from < list.length && to >= 0 && +from !== to) {
+            list.splice(to, 0, ...list.splice(+from, 1));
+            setImages(list);
+        }
+    };
+
+    function renderGallery() {
+        const gallery = get('.device-gallery');
+        gallery.replaceChildren();
+        const urls = images();
+        get('[data-image-count]').textContent = `Ảnh thực tế · ${urls.length}/20`;
+        get('[data-add]').disabled = urls.length >= 20;
+        if (!urls.length)
+            gallery.textContent = owner.images?.length
+                ? 'Đang dùng ảnh chung của mã hàng.'
+                : 'Chưa có ảnh riêng.';
+        urls.forEach((url, index) => {
+            const card = document.createElement('div');
+            card.draggable = editable;
+            card.ondragstart = (e) => {
+                e.dataTransfer.setData('application/x-nkiot-photo', String(index));
+            };
+            card.innerHTML = renderHTML`<button type="button" data-preview aria-label="Phóng to ảnh ${index + 1}"><img src="${safeMediaUrl(url)}" alt="Ảnh ${index + 1}"></button>
+            <details><summary>${index ? 'Ảnh ' + (index + 1) : 'Ảnh bìa'} ···</summary><div><button type="button" data-left title="Di chuyển sang trái" aria-label="Đưa ảnh ${index + 1} sang trái">←</button>
+            <button type="button" data-cover>${index ? 'Đặt bìa' : 'Ảnh bìa'}</button>
+            <button type="button" data-right title="Di chuyển sang phải" aria-label="Đưa ảnh ${index + 1} sang phải">→</button></div>
+            <div><button type="button" data-replace>Thay</button><button type="button" data-delete>Xóa</button></div></details>`;
+            const btn = (s) => card.querySelector(s);
+            const move = (to) => {
+                const list = images();
+                list.splice(to, 0, ...list.splice(index, 1));
+                setImages(list);
+            };
+            btn('[data-preview]').onclick = () => openMediaPreview(url);
+            btn('[data-replace]').onclick = () => choose(index);
+            btn('[data-delete]').onclick = () => setImages(urls.filter((_, i) => i !== index));
+            btn('[data-left]').disabled = btn('[data-cover]').disabled = index === 0;
+            btn('[data-right]').disabled = index === urls.length - 1;
+            btn('[data-left]').onclick = () => move(index - 1);
+            btn('[data-right]').onclick = () => move(index + 1);
+            btn('[data-cover]').onclick = () => move(0);
+            gallery.appendChild(card);
+        });
+    }
+    renderGallery();
+}
+
+async function loadDeviceHistory(history, productId, serial) {
+    const area = history.querySelector('div');
+    area.textContent = 'Đang tải lịch sử…';
+    try {
+        const params = new URLSearchParams({ productId, serial });
+        const result = await KVStore.request('/api/imei-price-history?' + params);
+        if (!history.isConnected) return;
+        area.replaceChildren();
+        if (!result.history.length) {
+            area.textContent = 'Chưa ghi nhận thay đổi giá tại kho.';
+            return;
+        }
+        const describe = (price, own) => `${formatVND(price)} đ (${own ? 'riêng' : 'chung'})`;
+        for (const row of result.history) {
+            const entry = document.createElement('p');
+            entry.innerHTML = renderHTML`<b>${describe(row.oldPrice, row.oldPrivate)} → ${describe(row.newPrice, row.newPrivate)}</b><small>${row.changedBy} · ${new Date(row.changedAt).toLocaleString('vi-VN')}</small>`;
+            area.appendChild(entry);
+        }
+    } catch {
+        area.textContent = 'Không tải được lịch sử. Đóng và mở lại mục này để thử lại.';
+    }
+}
+
+// Preview and apply use the same plan. A private price equal to the common price
+// is still private until the user explicitly removes it.
+function bulkTargets() {
+    const scope = imeiEl('imei-scope').value;
+    const visible = new Set(imeiResults());
+    const list =
+        scope === 'filtered'
+            ? [...visible]
+            : scope === 'all'
+              ? currentViewingProductImeis.imeis
+              : [...imeiDraft.selected];
+    const price = positiveVnd(imeiEl('prod-imeis-bulk-price').value);
+    const include = imeiEl('imei-overwrite').checked;
+    const targets = [];
+    let protectedCount = 0,
+        below = 0,
+        outside = 0;
+    for (const serial of list) {
+        const owner = imeiDraft.owners.get(serial);
+        const saved = owner.imeiDetails?.[serial]?.salePrice;
+        const draft = deviceFields(serial).salePrice;
+        if (draft != null || draft !== saved) {
+            protectedCount++;
+            if (!include) continue;
+        }
+        const next = price === owner.price && saved === undefined ? undefined : price;
+        if (!price || next === draft) continue;
+        targets.push({ serial, next });
+        if (price < owner.costPrice) below++;
+        if (!visible.has(serial)) outside++;
+    }
+    return { price, count: list.length, protectedCount, targets, below, outside };
+}
+function refreshBulk() {
+    const d = imeiDraft;
+    const enabled = canEditStockPrices() && currentViewingProductImeis.imeis.length > 0;
+    imeiEl('imei-unselect').hidden = !d.selected.size;
+    const toggle = imeiEl('imei-bulk-toggle');
+    toggle.hidden = !enabled;
+    toggle.textContent = d.selected.size ? `Áp giá (${d.selected.size})` : 'Áp giá hàng loạt';
+    if (!d.bulk) return;
+    const { price, count, protectedCount, targets, below, outside } = bulkTargets();
+    imeiEl('imei-overwrite-label').hidden = !protectedCount;
+    imeiEl('imei-overwrite-count').textContent = String(protectedCount);
+    const input = imeiEl('prod-imeis-bulk-price');
+    input.setAttribute('aria-invalid', String(!!input.value && !price));
+    const preview = imeiEl('imei-bulk-preview');
+    const excluded = !imeiEl('imei-overwrite').checked && protectedCount;
+    const info = !count
+        ? 'Không có máy trong phạm vi này.'
+        : !price
+          ? input.value
+              ? 'Nhập giá bán là số nguyên lớn hơn 0.'
+              : `${count} máy trong phạm vi đã chọn.`
+          : `${targets.length} máy sẽ cập nhật · ${count - targets.length} máy giữ nguyên`;
+    preview.textContent = info;
+    if (excluded && (!price || count - targets.length !== protectedCount))
+        preview.append(
+            document.createElement('br'),
+            `${protectedCount} máy có giá riêng hoặc vừa sửa được giữ nguyên.`
+        );
+    if (outside)
+        preview.append(document.createElement('br'), `${outside} máy ngoài bộ lọc sẽ đổi giá.`);
+    if (below) {
+        const warning = document.createElement('strong');
+        warning.textContent = `${below} máy sẽ bán dưới giá vốn bình quân.`;
+        preview.appendChild(warning);
+    }
+    imeiEl('imei-bulk-details').hidden = !targets.length;
+    imeiEl('imei-bulk-details').ontoggle = renderBulkSerials;
+    renderBulkSerials();
+    imeiEl('imei-apply').disabled = !enabled || !targets.length;
+}
+function renderBulkSerials() {
+    const items = imeiEl('imei-bulk-items');
+    items.replaceChildren();
+    if (!imeiDraft?.bulk || !imeiEl('imei-bulk-details').open) return;
+    const { targets, price } = bulkTargets();
+    for (const { serial } of targets) {
+        const old = deviceFields(serial).salePrice;
+        const li = document.createElement('li');
+        li.textContent = `${serial} · ${old === null ? '—' : formatVND(old ?? imeiDraft.owners.get(serial).price)} → ${formatVND(price)} đ`;
+        items.appendChild(li);
+    }
+}
+function applyBulkImeiSalePrice() {
+    if (deviceBusy() || !imeiDraft.bulk || !canEditStockPrices()) return;
+    const { targets } = bulkTargets();
+    if (!targets.length) return refreshBulk();
+    closeDeviceBulk();
+    for (const { serial, next } of targets) stageDevice(serial, 'salePrice', next);
+    imeiDraft.open = null;
+    clearDeviceFilters(false);
+    clearDeviceSelection();
+    focusDevice(targets[0].serial, '[data-imei-sale-price]');
+}
+
+async function saveImeiDraft() {
+    const draft = imeiDraft;
+    if (!canEditDeviceInfo() || deviceBusy() || draft.bulk || !draft.changes.size) return;
+    if (deviceDraftIssues().size) {
+        refreshImeiControls();
+        return;
+    }
+    const fields = document.getElementById('imei-editor-fields');
+    if (KVStore.pending().length || KVStore._busy) {
+        editorNotice(
+            'Chưa gửi. Hãy đợi lưu hoặc đối soát giao dịch trước.',
+            KVStore.pending().length ? 'pending' : 'error'
+        );
+        return;
+    }
+    const original = currentViewingProductImeis;
+    const product = KVStore.data.products.find(
+        (p) => p.id === original.id && (p.branch || FALLBACK_BRANCH) === draft.branch
+    );
+    const details = { ...product?.imeiDetails };
+    for (const [serial, detail] of draft.changes) {
+        const before = original.imeiDetails?.[serial] || {};
+        if (
+            !product?.imeis?.includes(serial) ||
+            product.price !== original.price ||
+            JSON.stringify(details[serial] || {}) !== JSON.stringify(before)
+        ) {
+            editorNotice(`Dữ liệu ${serial} đã đổi. Mở lại bảng để kiểm tra.`, 'error');
+            return;
+        }
+        if (
+            detail.salePrice !== before.salePrice &&
+            (!canEditStockPrices() || !positiveVnd(detail.salePrice ?? product.price))
+        ) {
+            editorNotice(`Kiểm tra lại giá bán và quyền sửa giá của ${serial}.`, 'error');
+            return;
+        }
+        details[serial] = detail;
+    }
+    const next = { ...product, imeiDetails: details };
+    const count = draft.changes.size;
+    fields.disabled = draft.saving = true;
+    refreshImeiControls();
+    editorNotice(`Đang lưu ${count} máy…`);
+    try {
+        await KVStore.command('catalogPatch', {
+            tables: { products: { upsert: [next], remove: [] } },
+            settings: {}
+        });
+    } catch (error) {
+        const pending = KVStore.pending().length > 0;
+        editorNotice(
+            pending ? 'Chưa xác nhận. Vui lòng kiểm tra kết quả.' : `Chưa lưu. ${error.message}`,
+            pending ? 'pending' : 'error'
+        );
+        return;
+    } finally {
+        fields.disabled = draft.saving = false;
+        if (draft === imeiDraft) refreshImeiControls();
+    }
+    if (draft !== imeiDraft) return;
+    currentViewingProductImeis = copyData(next);
+    for (const im of next.imeis) draft.owners.set(im, currentViewingProductImeis);
+    resetImeiDraft();
+    editorNotice(
+        `Đã lưu thay đổi cho ${count} máy lúc ${new Date().toLocaleTimeString('vi-VN')}.`,
+        'success'
+    );
+    imeiEl('search-prod-imei').focus();
+    renderProducts();
 }
 
 function filterProductImeisList() {
-    const val = document.getElementById('search-prod-imei')?.value.trim();
-    renderProductImeisList(val);
-}
-
-function copyAllProductImeis() {
-    if (
-        !currentViewingProductImeis ||
-        !currentViewingProductImeis.imeis ||
-        currentViewingProductImeis.imeis.length === 0
-    ) {
-        showToast('Không có mã IMEI nào để sao chép!', 'warning');
-        return;
-    }
-    const text = currentViewingProductImeis.imeis.join('\n');
-    navigator.clipboard
-        .writeText(text)
-        .then(() => {
-            showToast(
-                `Đã sao chép toàn bộ ${currentViewingProductImeis.imeis.length} mã IMEI!`,
-                'success'
-            );
-        })
-        .catch(() => {
-            showToast('Không thể sao chép!', 'error');
-        });
+    imeiEl('imei-overwrite').checked = false;
+    renderProductImeisList();
 }
 
 let productModalCallback = null;
@@ -8386,6 +9790,25 @@ function openAddProductModal(editCode = null, callback = null) {
                 'Giá vốn được cập nhật tự động khi Nhập hàng (bình quân gia quyền).';
         }
         const canEditPrice = hasPermission('posPrice');
+        const editProductObj = (KVStore.data.products || []).find(
+            (item) =>
+                item.code === editCode &&
+                (isAll || (item.branch || FALLBACK_BRANCH) === currentBranch)
+        );
+        const syncWrap = document.getElementById('prod-sync-imei-price-wrap');
+        const syncCheck = document.getElementById('prod-sync-imei-price');
+        const showSyncImeiPrice = Boolean(
+            canEditPrice &&
+            !isAll &&
+            editProductObj?.hasImei &&
+            Array.isArray(editProductObj.imeis) &&
+            editProductObj.imeis.length > 0
+        );
+        if (syncWrap) {
+            syncWrap.classList.toggle('hidden', !showSyncImeiPrice);
+            syncWrap.classList.toggle('flex', showSyncImeiPrice);
+        }
+        if (syncCheck) syncCheck.checked = false;
         if (priceInput) {
             priceInput.readOnly = !canEditPrice;
             if (!canEditPrice) {
@@ -8421,6 +9844,13 @@ function openAddProductModal(editCode = null, callback = null) {
         if (costInput) costInput.readOnly = false;
         if (priceInput) priceInput.readOnly = false;
         if (imeiCheck) imeiCheck.disabled = false;
+        const syncWrap = document.getElementById('prod-sync-imei-price-wrap');
+        const syncCheck = document.getElementById('prod-sync-imei-price');
+        if (syncWrap) {
+            syncWrap.classList.add('hidden');
+            syncWrap.classList.remove('flex');
+        }
+        if (syncCheck) syncCheck.checked = false;
     }
     costInput.title = editCode ? 'Giá vốn được cập nhật qua nghiệp vụ nhập/trả/chuyển kho.' : '';
     priceInput.title = priceInput.readOnly ? 'Cần quyền sửa giá bán.' : '';
@@ -8523,6 +9953,17 @@ async function saveProductFromModal(e) {
     if (idx >= 0) {
         const currentImeis = KVStore.data.products[idx].imeis || [];
         const productBranch = KVStore.data.products[idx].branch || effectiveBranch;
+        const applyImeiPrice = Boolean(document.getElementById('prod-sync-imei-price')?.checked);
+        let nextImeiDetails = KVStore.data.products[idx].imeiDetails
+            ? { ...KVStore.data.products[idx].imeiDetails }
+            : {};
+        if (applyImeiPrice && currentImeis.length) {
+            for (const serial of currentImeis)
+                nextImeiDetails[serial] = {
+                    ...(nextImeiDetails[serial] || {}),
+                    salePrice: price
+                };
+        }
         // Khi chỉnh sửa sản phẩm có sẵn, giữ nguyên số tồn kho thực tế (điều chỉnh qua nhập hàng/kiểm kho)
         stock = KVStore.data.products[idx].stock;
         KVStore.data.products[idx] = {
@@ -8538,6 +9979,7 @@ async function saveProductFromModal(e) {
             branch: productBranch,
             hasImei,
             imeis: currentImeis,
+            imeiDetails: nextImeiDetails,
             condition,
             conditionDetail,
             description,
@@ -8545,7 +9987,12 @@ async function saveProductFromModal(e) {
             videoUrl
         };
         savedProduct = KVStore.data.products[idx];
-        showToast(`Đã cập nhật hàng hóa ${code}!`, 'success');
+        showToast(
+            applyImeiPrice && currentImeis.length
+                ? `Đã cập nhật hàng hóa ${code} và áp giá bán cho ${currentImeis.length} IMEI!`
+                : `Đã cập nhật hàng hóa ${code}!`,
+            'success'
+        );
     } else {
         const idExists = (KVStore.data.products || []).some((p) => p.id === code);
         savedProduct = {
@@ -8753,14 +10200,12 @@ let activeStocktakeItems = [];
 let stocktakeSortField = null;
 let stocktakeSortAsc = true;
 
-function sortStocktakesBy(field) {
+function sortStocktakesBy(field, direction) {
     const activeBtnId = document.activeElement?.id;
-    if (stocktakeSortField === field) {
-        stocktakeSortAsc = !stocktakeSortAsc;
-    } else {
-        stocktakeSortField = field;
-        stocktakeSortAsc = true;
-    }
+    stocktakeSortAsc = direction
+        ? direction === 'ascending'
+        : stocktakeSortField !== field || !stocktakeSortAsc;
+    stocktakeSortField = field;
     renderStocktakes();
     if (activeBtnId && document.getElementById(activeBtnId)) {
         document.getElementById(activeBtnId).focus();
@@ -8828,11 +10273,7 @@ function renderStocktakes() {
     if (totalCountEl) totalCountEl.textContent = `${list.length} phiếu kiểm kho`;
 
     if (list.length === 0) {
-        tbody.innerHTML = getEmptyStateRow(
-            10,
-            `Không tìm thấy phiếu kiểm kho nào phù hợp ${isAll ? 'toàn hệ thống' : 'tại ' + currentBranch}`
-        );
-        updateTableBulkSelectionUI(tbody.closest('table'));
+        showEmptyList(tbody, 'phiếu kiểm kho', q, 'openCreateStocktakeModal', renderStocktakes);
         return;
     }
 
@@ -9320,14 +10761,12 @@ let activeTransferItems = [];
 let transferSortField = null;
 let transferSortAsc = true;
 
-function sortTransfersBy(field) {
+function sortTransfersBy(field, direction) {
     const activeBtnId = document.activeElement?.id;
-    if (transferSortField === field) {
-        transferSortAsc = !transferSortAsc;
-    } else {
-        transferSortField = field;
-        transferSortAsc = true;
-    }
+    transferSortAsc = direction
+        ? direction === 'ascending'
+        : transferSortField !== field || !transferSortAsc;
+    transferSortField = field;
     renderTransfers();
     if (activeBtnId && document.getElementById(activeBtnId)) {
         document.getElementById(activeBtnId).focus();
@@ -9400,11 +10839,13 @@ function renderTransfers() {
     if (totalCountEl) totalCountEl.textContent = `${list.length} phiếu chuyển`;
 
     if (list.length === 0) {
-        tbody.innerHTML = getEmptyStateRow(
-            10,
-            `Không tìm thấy phiếu chuyển hàng nào liên quan đến ${isAll ? 'toàn bộ chi nhánh' : currentBranch}`
+        showEmptyList(
+            tbody,
+            'phiếu chuyển hàng',
+            q || statusFilter !== 'all',
+            'openCreateTransferModal',
+            renderTransfers
         );
-        updateTableBulkSelectionUI(tbody.closest('table'));
         return;
     }
 
@@ -10019,7 +11460,12 @@ function selectSharedImei(imei) {
     const detailText = detail.conditionDetail || 'Chưa có tình trạng riêng';
     condDetail.textContent = detailText;
     condDetail.classList.toggle('hidden', !detailText);
-    meta.textContent = `${images.length} ảnh · IMEI ${imei}`;
+    meta.textContent = [
+        `${images.length} ảnh · IMEI ${imei}`,
+        detail.description || sharedImeiViewerItem.description
+    ]
+        .filter(Boolean)
+        .join(' · ');
 }
 
 function closeSharedImeiViewer() {
@@ -10048,16 +11494,17 @@ async function loadPartnerCatalog(refresh = false) {
 
 function setSharedTab(tab) {
     sharedWarehouseTab = tab;
+    if (tab === 'partners') return loadPartnerCatalog();
+    renderSharedWarehouse();
+}
+function syncSharedTabs() {
     const active = 'px-2.5 py-1 rounded-lg bg-white shadow-xs font-bold text-[#E04F16] transition';
     const idle = 'px-2.5 py-1 rounded-lg text-gray-600 hover:text-gray-900 transition font-medium';
-    for (const name of ['mine', 'partners']) {
+    for (const name of ['all', 'mine', 'partners']) {
         const btn = document.getElementById(`shared-tab-${name}`);
-        if (btn) btn.className = name === tab ? active : idle;
-    }
-    if (tab === 'partners') {
-        loadPartnerCatalog();
-    } else {
-        renderSharedWarehouse();
+        if (!btn) continue;
+        btn.className = name === sharedWarehouseTab ? active : idle;
+        btn.setAttribute('aria-pressed', String(name === sharedWarehouseTab));
     }
 }
 
@@ -10068,7 +11515,7 @@ function renderPartnerCatalog(tbody, q) {
         notice.textContent = !partnerCatalog.loaded
             ? 'Đang tải catalog đối tác...'
             : !partnerCatalog.configured && !partnerCatalog.error
-              ? 'Máy chủ chưa kết nối hub kho chung (thiếu NKIOT_HUB_URL / NKIOT_HUB_API_KEY).'
+              ? 'Kho đối tác chưa được kết nối. Liên hệ quản trị viên để thiết lập.'
               : partnerCatalog.error ||
                 'Toàn bộ hàng hóa do các đối tác liên kết đưa lên kho chung.';
     }
@@ -10085,7 +11532,26 @@ function renderPartnerCatalog(tbody, q) {
     const countEl = document.getElementById('shared-products-total-count');
     if (countEl) countEl.textContent = `Hiển thị tất cả ${list.length} sản phẩm đối tác`;
     if (!list.length) {
-        tbody.innerHTML = getEmptyStateRow(10, 'Chưa có sản phẩm nào từ đối tác');
+        if (!partnerCatalog.loaded || partnerCatalog.error) {
+            tbody.innerHTML = getEmptyStateRow(
+                10,
+                partnerCatalog.error ? 'Không tải được hàng đối tác' : 'Đang tải hàng đối tác…'
+            );
+            if (partnerCatalog.error) {
+                const retry = document.createElement('button');
+                retry.type = 'button';
+                retry.textContent = 'Thử lại';
+                retry.onclick = () => loadPartnerCatalog(true);
+                tbody.querySelector('.list-message').append(retry);
+            }
+        } else
+            showEmptyList(
+                tbody,
+                'sản phẩm từ đối tác',
+                q,
+                'openPartnerTokenModal',
+                renderSharedWarehouse
+            );
         return;
     }
     const badges = {
@@ -10143,6 +11609,7 @@ function renderPartnerCatalog(tbody, q) {
 function renderSharedWarehouse() {
     const tbody = document.getElementById('shared-products-tbody');
     if (!tbody) return;
+    syncSharedTabs();
     tbody.innerHTML = '';
 
     const currentUser = getCurrentUser();
@@ -10153,6 +11620,7 @@ function renderSharedWarehouse() {
 
     if (sharedWarehouseTab === 'partners') {
         renderPartnerCatalog(tbody, q);
+        prepareManagementList(tbody);
         return;
     }
     document.getElementById('partner-catalog-notice')?.classList.add('hidden');
@@ -10181,7 +11649,13 @@ function renderSharedWarehouse() {
     if (countEl) countEl.textContent = `Hiển thị ${list.length} sản phẩm đã chia sẻ`;
 
     if (list.length === 0) {
-        tbody.innerHTML = getEmptyStateRow(10, 'Chưa có sản phẩm nào được chia sẻ lên kho chung');
+        showEmptyList(
+            tbody,
+            'sản phẩm được chia sẻ',
+            q,
+            'openShareProductModal',
+            renderSharedWarehouse
+        );
         return;
     }
 
@@ -10258,7 +11732,8 @@ function renderSharedWarehouse() {
         tbody.appendChild(tr);
     });
 
-    if (countEl) countEl.textContent = `Hiển thị ${list.length} sản phẩm đã chia sẻ`;
+    prepareManagementList(tbody);
+    updateTableBulkSelectionUI(tbody.closest('table'));
 }
 
 function openShareProductModal(prefillCode = null) {
@@ -10353,12 +11828,7 @@ async function handleShareProductSubmit(e) {
     const note = noteInput?.value?.trim() || '';
 
     try {
-        await KVStore.command('shareProduct', {
-            productId,
-            wholesalePrice,
-            minOrderQty,
-            note
-        });
+        await KVStore.command('shareProduct', { productId, wholesalePrice, minOrderQty, note });
         showToast('Đã chia sẻ sản phẩm lên kho chung thành công!', 'success');
         closeShareProductModal();
         renderSharedWarehouse();
@@ -11071,9 +12541,28 @@ function scheduleInvoiceSearch() {
     invoicePage.request++;
     setInvoicePaging(true);
     document.getElementById('invoice-tbody')?.replaceChildren();
+    setInvoiceFeedback('loading');
     renderInvoiceFilterSummary();
     updateInvoiceExportLabel();
     invoicePage.timer = setTimeout(() => renderInvoices(), 250);
+}
+function setInvoiceFeedback(state = '', page = 1) {
+    const feedback = document.getElementById('invoice-feedback');
+    const table = document.getElementById('invoice-tbody').closest('table');
+    table.hidden = !!state;
+    table.setAttribute('aria-busy', String(state === 'loading'));
+    feedback.hidden = !state;
+    feedback.dataset.state = state;
+    feedback.querySelector('strong').textContent =
+        state === 'error'
+            ? 'Không tải được hóa đơn. Kiểm tra kết nối và thử lại.'
+            : state
+              ? 'Đang tải hóa đơn…'
+              : '';
+    const retry = feedback.querySelector('button');
+    retry.hidden = state !== 'error';
+    retry.onclick = () => renderInvoices(page);
+    document.getElementById('invoice-export-btn').disabled = !!state;
 }
 function setInvoicePaging(disabled = false) {
     const prev = document.getElementById('invoice-page-prev');
@@ -11138,6 +12627,7 @@ async function renderInvoices(page = 1) {
     }
     setInvoicePaging(true);
     if (!user || !hasPermission('invoices')) {
+        setInvoiceFeedback();
         if (count) count.textContent = '0 hóa đơn';
         return;
     }
@@ -11147,6 +12637,7 @@ async function renderInvoices(page = 1) {
     }
     invoicePage.key = key;
     if (count) count.textContent = 'Đang tải hóa đơn…';
+    setInvoiceFeedback('loading');
     const [branch, status, channel, q, date, adv] = JSON.parse(key);
     if (status === 'starred' || status === 'exchanged') {
         const isAll = branch === ALL_BRANCHES;
@@ -11241,6 +12732,7 @@ async function renderInvoices(page = 1) {
         setInvoicePaging();
     } catch (error) {
         if (ticket === invoicePage.request && !KVStore.user) {
+            setInvoiceFeedback();
             tbody.replaceChildren();
             if (count) count.textContent = 'Vui lòng đăng nhập lại.';
             return;
@@ -11251,12 +12743,14 @@ async function renderInvoices(page = 1) {
             return renderInvoices(1);
         }
         if (count) count.textContent = 'Không tải được hóa đơn. Bấm Tải lại để thử lại.';
+        setInvoiceFeedback('error', page);
         setInvoicePaging(true);
     }
 }
 function renderInvoiceRows(list, currentBranch) {
     const tbody = document.getElementById('invoice-tbody');
     if (!tbody) return;
+    setInvoiceFeedback();
     tbody.replaceChildren();
     invoicePage.exportRows = list;
     updateInvoiceExportLabel();
@@ -11280,16 +12774,13 @@ function renderInvoiceRows(list, currentBranch) {
     if (sumPaidEl) sumPaidEl.textContent = formatVND(sumPaid);
 
     if (list.length === 0) {
-        tbody.innerHTML = getEmptyStateRow(
-            10,
-            `Không tìm thấy hóa đơn phù hợp ${isAll ? 'toàn hệ thống' : 'tại ' + currentBranch}`
+        showEmptyList(
+            tbody,
+            'hóa đơn',
+            !!document.querySelector('#invoice-active-filters button'),
+            'switchView',
+            clearInvoiceFilters
         );
-        const filterButton = document.querySelector('#invoice-active-filters button');
-        if (filterButton) {
-            const reset = filterButton.cloneNode(true);
-            reset.onclick = () => clearInvoiceFilters();
-            tbody.querySelector('td > div')?.append(reset);
-        }
         const countEl = document.getElementById('invoices-total-count');
         if (countEl) countEl.textContent = 'Hiển thị 0 hóa đơn';
         return;
@@ -11393,6 +12884,7 @@ function renderInvoiceRows(list, currentBranch) {
         }
     });
 
+    prepareManagementList(tbody);
     const countEl = document.getElementById('invoices-total-count');
     if (countEl) countEl.textContent = `Hiển thị ${list.length} hóa đơn`;
 }
@@ -11553,13 +13045,17 @@ function renderDeliveryView(tbody) {
 
     tbody.replaceChildren();
     if (!orders.length) {
-        const tr = document.createElement('tr');
-        tr.innerHTML =
-            '<td colspan="8" class="py-10 text-center text-gray-400 text-[13px]">Chưa có vận đơn giao hàng phù hợp bộ lọc.</td>';
-        tbody.appendChild(tr);
+        showEmptyList(
+            tbody,
+            'vận đơn',
+            q || carrierFilter !== 'all' || dateFilter !== 'all' || deliveryStatusFilter !== 'all',
+            'openDeliveryPos',
+            () => setDeliveryStatusFilter('all')
+        );
         return;
     }
     renderDeliveryRows(tbody, orders, isAll);
+    prepareManagementList(tbody);
 }
 
 function buildDeliveryQuickButtons(order, key, codState) {
@@ -12222,10 +13718,7 @@ async function submitVtpEdit(event) {
         submitBtn.textContent = 'Đang gửi...';
     }
     try {
-        await KVStore.request('/api/vtp/edit', {
-            method: 'POST',
-            body: JSON.stringify(payload)
-        });
+        await KVStore.request('/api/vtp/edit', { method: 'POST', body: JSON.stringify(payload) });
         closeModalWithCheck('vtp-edit-modal', true);
         showToast('Đã gửi yêu cầu sửa vận đơn tới Viettel Post.', 'success');
         await forceSyncDatabase();
@@ -12244,10 +13737,7 @@ async function submitVtpEdit(event) {
 // Yêu cầu tạo lại vận đơn Viettel Post sau khi đã sửa lỗi (ví dụ địa chỉ người gửi).
 async function retryCreateVtpOrder(id) {
     try {
-        await KVStore.request('/api/vtp/requeue', {
-            method: 'POST',
-            body: JSON.stringify({ id })
-        });
+        await KVStore.request('/api/vtp/requeue', { method: 'POST', body: JSON.stringify({ id }) });
         showToast('Đã gửi lại yêu cầu tạo vận đơn Viettel Post.', 'success');
         // Dữ liệu (revision) đã đổi ở server; tải lại để thấy trạng thái mới.
         await forceSyncDatabase();
@@ -12396,7 +13886,15 @@ function renderInvoiceDetailHtml(inv) {
         .map((item, idx) => {
             const imeisHtml =
                 Array.isArray(item.imeis) && item.imeis.length
-                    ? `<div class="text-[11px] text-gray-500 font-mono mt-0.5 leading-tight">IMEI: ${escapeHTML(item.imeis.join(', '))}</div>`
+                    ? `<div class="text-[11px] text-gray-500 font-mono mt-0.5 leading-tight">IMEI: ${escapeHTML(
+                          item.imeis
+                              .map((serial) =>
+                                  item.imeiPrices?.[serial] != null
+                                      ? `${serial} (${formatVND(item.imeiPrices[serial])} đ)`
+                                      : serial
+                              )
+                              .join(', ')
+                      )}</div>`
                     : '';
             const noteHtml =
                 item.note && typeof item.note === 'string'
@@ -12413,7 +13911,7 @@ function renderInvoiceDetailHtml(inv) {
                     </td>
                     <td class="py-2 px-2.5 text-center font-bold text-gray-900">${item.qty}</td>
                     <td class="py-2 px-2.5 text-right tabular-nums text-gray-700">${formatVND(item.price)} đ</td>
-                    <td class="py-2 px-2.5 text-right tabular-nums font-bold text-gray-900">${formatVND(item.qty * item.price)} đ</td>
+                    <td class="py-2 px-2.5 text-right tabular-nums font-bold text-gray-900">${formatVND(item.total ?? item.qty * item.price)} đ</td>
                 </tr>
             `;
         })
@@ -12710,6 +14208,8 @@ async function copyCancelledInvoice(code) {
             qty: Number(it.qty) || 1,
             hasImei: Boolean(it.hasImei || (Array.isArray(it.imeis) && it.imeis.length > 0)),
             selectedImeis: Array.isArray(it.imeis) ? [...it.imeis] : [],
+            imeiPrices:
+                it.imeiPrices && typeof it.imeiPrices === 'object' ? { ...it.imeiPrices } : {},
             imeisExplicitlySelected: Array.isArray(it.imeis) && it.imeis.length > 0,
             note: it.note || ''
         });
@@ -12840,21 +14340,25 @@ function openReturnModal(invoiceCode) {
                             ? 'bg-blue-50 text-[#E04F16] border-blue-300 shadow-xs'
                             : 'bg-gray-50 text-gray-400 border-gray-200 hover:bg-gray-100 opacity-60'
                     }`;
-                    btn.textContent = `${isSel ? '✓ ' : ''}${btn.dataset.serial}`;
+                    btn.textContent = `${isSel ? '✓ ' : ''}${btn.dataset.label || btn.dataset.serial}`;
                 });
             };
 
             for (const serial of item.imeis || []) {
                 if (returnedSerials.has(serial)) continue;
+                const serialPrice = item.imeiPrices?.[serial];
+                const serialLabel =
+                    serialPrice != null ? `${serial} · ${formatVND(serialPrice)} đ` : serial;
                 const option = document.createElement('option');
                 option.value = serial;
-                option.textContent = serial;
+                option.textContent = serialLabel;
                 option.selected = true;
                 select.appendChild(option);
 
                 const pillBtn = document.createElement('button');
                 pillBtn.type = 'button';
                 pillBtn.dataset.serial = serial;
+                pillBtn.dataset.label = serialLabel;
                 pillBtn.onclick = (e) => {
                     e.preventDefault();
                     option.selected = !option.selected;
@@ -12930,7 +14434,11 @@ function recalculateReturnRefund() {
         if (chk && chk.checked && qtyInput) {
             const qty = parseInt(qtyInput.value, 10) || 0;
             totalQty += qty;
-            const sub = Math.round((invoiceLineNet(currentReturnInvoice, item) * qty) / item.qty);
+            const imeiSelect = document.getElementById(`ret-imeis-${idx}`);
+            const selectedImeis = imeiSelect
+                ? Array.from(imeiSelect.selectedOptions, (option) => option.value)
+                : [];
+            const sub = returnLineRefundPreview(currentReturnInvoice, item, qty, selectedImeis);
             totalRefund += sub;
             if (subtotalEl) subtotalEl.textContent = formatVND(sub);
         } else if (subtotalEl) {
@@ -13067,14 +14575,12 @@ function loadMoreImports() {
     renderImports();
 }
 
-function sortImportsBy(field) {
+function sortImportsBy(field, direction) {
     const activeBtnId = document.activeElement?.id;
-    if (importSortField === field) {
-        importSortAsc = !importSortAsc;
-    } else {
-        importSortField = field;
-        importSortAsc = true;
-    }
+    importSortAsc = direction
+        ? direction === 'ascending'
+        : importSortField !== field || !importSortAsc;
+    importSortField = field;
     renderImports();
     if (activeBtnId && document.getElementById(activeBtnId)) {
         document.getElementById(activeBtnId).focus();
@@ -13120,9 +14626,13 @@ function renderImports() {
     );
 
     if (list.length === 0) {
-        tbody.innerHTML = getEmptyStateRow(
-            11,
-            `Không tìm thấy phiếu nhập nào phù hợp ${isAll ? 'toàn hệ thống' : 'tại ' + currentBranch}`
+        showEmptyList(
+            tbody,
+            'phiếu nhập',
+            q || dateFilter !== 'all' || statusFilter !== 'all' || Object.keys(adv).length,
+            'openCreateImportModal',
+            renderImports,
+            'Tạo phiếu nhập để ghi nhận hàng về kho.'
         );
         const countEl = document.getElementById('imports-total-count');
         if (countEl) countEl.textContent = 'Hiển thị 0 phiếu nhập';
@@ -13829,9 +15339,8 @@ function openImportReturnModal(importCode) {
     const branchProducts = getExchangeTargetProducts(targetBranch);
     document.getElementById('imp-ret-code').textContent = imp.code;
     const ncc = importSupplierInfo(imp);
-    document.getElementById('imp-ret-supplier').textContent = `${ncc.name || 'Nhà cung cấp'}${
-        ncc.phone ? ' · ' + ncc.phone : ''
-    }`;
+    document.getElementById('imp-ret-supplier').textContent =
+        `${ncc.name || 'Nhà cung cấp'}${ncc.phone ? ' · ' + ncc.phone : ''}`;
     document.getElementById('imp-ret-reason-input').value = '';
 
     const tbody = document.getElementById('imp-ret-items-tbody');
@@ -14367,21 +15876,21 @@ function renderExchangeHistorySection(docCode, type) {
     `.toString();
 }
 
-function exchangeReturnLineValue(inv, item, returnQty, priorReturnedQty = 0) {
+function exchangeReturnLineValue(inv, item, returnQty, priorReturnedQty = 0, imeis = null) {
     const itemQty = Number(item?.qty) || 0;
     if (!item || itemQty <= 0 || returnQty <= 0) return 0;
-    let net = item.netTotal;
-    if (!Number.isFinite(net)) {
-        const itemsTotal = (inv?.items || []).reduce(
-            (s, i) => s + (Number(i.qty) || 0) * (Number(i.price) || 0),
-            0
-        );
-        const rawLine = itemQty * (Number(item.price) || 0);
-        net =
-            itemsTotal > 0
-                ? Math.round((rawLine * (Number(inv?.total) || 0)) / itemsTotal)
-                : rawLine;
+    if (item.imeiPrices && Array.isArray(imeis) && imeis.length && imeis.length === returnQty) {
+        const grossTotal = invoiceLineGross(item);
+        if (grossTotal > 0) {
+            const net = invoiceLineNet(inv, item);
+            const selectedGross = imeis.reduce(
+                (sum, serial) => sum + (Number(item.imeiPrices[serial] ?? item.price) || 0),
+                0
+            );
+            return Math.max(0, Math.round((net * selectedGross) / grossTotal));
+        }
     }
+    const net = invoiceLineNet(inv, item);
     const after = Math.round((net * (priorReturnedQty + returnQty)) / itemQty);
     const before = Math.round((net * priorReturnedQty) / itemQty);
     return Math.max(0, after - before);
@@ -14841,7 +16350,7 @@ function renderExchangeSelectedTray() {
     chipsWrap.className = 'flex flex-wrap gap-1.5';
     entries.forEach(([code, entry]) => {
         const p = products.find((x) => x.code === code);
-        const lineTotal = exchangeItemPrice(p || {}) * (entry.qty || 0);
+        const lineTotal = exchangeRowValue(p, entry);
         const chip = document.createElement('div');
         chip.className =
             'inline-flex items-center gap-1.5 bg-white border border-violet-200 rounded-lg px-2 py-1 text-[11.5px] shadow-2xs max-w-full';
@@ -15163,6 +16672,21 @@ function exchangeItemPrice(p) {
     return Number.isFinite(custom) ? custom : Number(p?.price) || 0;
 }
 
+// Tổng tiền một dòng hàng đổi: nếu người dùng đã sửa giá thì nhân theo số lượng,
+// còn không thì IMEI dùng giá bán riêng từng máy (fallback giá sản phẩm).
+function exchangeRowValue(p, entry) {
+    if (!p) return 0;
+    const custom = currentExchange?.prices?.get(p.code);
+    if (Number.isFinite(custom)) return custom * (entry?.qty || 0);
+    if (p.hasImei && Array.isArray(entry?.imeis) && entry.imeis.length) {
+        return entry.imeis.reduce(
+            (sum, serial) => sum + Number(p.imeiDetails?.[serial]?.salePrice ?? p.price ?? 0),
+            0
+        );
+    }
+    return (Number(p.price) || 0) * (entry?.qty || 0);
+}
+
 // Sửa giá bán đổi hàng có kiểm soát: chỉ khi có quyền bán giá tùy chỉnh (`posPrice`).
 function setExchangeItemPrice(code, rawValue) {
     if (!currentExchange) return;
@@ -15335,20 +16859,22 @@ function recalculateExchange() {
     const exchangeItems = collectExchangeItems();
     const invalidPrice = exchangeItems.some((row) => currentExchange.invalidPrices.has(row.code));
     const quantities = new Map(exchangeItems.map(({ code, qty }) => [code, qty]));
+    const exchangeRowsByCode = new Map(exchangeItems.map((row) => [row.code, row]));
+    const targetBranch = inv.branch || getCurrentBranch();
+    const branchProducts = getExchangeTargetProducts(targetBranch);
     document.querySelectorAll('#ex-exchange-tbody [data-price-code]').forEach((input) => {
         const line = input.closest('td').querySelector('[data-ex-line-total]');
         const code = input.dataset.priceCode;
         const qty = quantities.get(code);
         line.hidden = !qty || currentExchange.invalidPrices.has(code);
-        line.textContent = line.hidden
-            ? ''
-            : `Thành tiền: ${formatVND(qty * (currentExchange.prices.get(code) ?? Number(input.dataset.listPrice)))} đ`;
+        if (!line.hidden) {
+            const target = branchProducts.find((x) => x.code === code);
+            const rowValue = exchangeRowValue(target, exchangeRowsByCode.get(code));
+            line.textContent = `Thành tiền: ${formatVND(rowValue)} đ`;
+        } else line.textContent = '';
     });
     renderExchangeSelectedSummary();
     renderExchangeSelectedTray();
-
-    const targetBranch = inv.branch || getCurrentBranch();
-    const branchProducts = getExchangeTargetProducts(targetBranch);
 
     // Cập nhật thành tiền & highlight từng dòng hàng trả.
     const retByCode = new Map(returnItems.map((r) => [r.code, r]));
@@ -15364,7 +16890,13 @@ function recalculateExchange() {
         }
         const picked = chk?.checked ? retByCode.get(item.code) : null;
         const lineVal = picked
-            ? exchangeReturnLineValue(inv, item, picked.qty, priorQtyOf(item.code))
+            ? exchangeReturnLineValue(
+                  inv,
+                  item,
+                  picked.qty,
+                  priorQtyOf(item.code),
+                  picked.imeis || null
+              )
             : 0;
         if (lineEl) {
             lineEl.textContent = `${formatVND(lineVal)} đ`;
@@ -15404,11 +16936,20 @@ function recalculateExchange() {
         ? Math.max(0, inv.total - priorReturnValue)
         : returnItems.reduce((sum, row) => {
               const item = inv.items.find((i) => i.code === row.code);
-              return sum + exchangeReturnLineValue(inv, item, row.qty, priorQtyOf(row.code));
+              return (
+                  sum +
+                  exchangeReturnLineValue(
+                      inv,
+                      item,
+                      row.qty,
+                      priorQtyOf(row.code),
+                      row.imeis || null
+                  )
+              );
           }, 0);
     const exchangeValue = exchangeItems.reduce((sum, row) => {
         const p = branchProducts.find((x) => x.code === row.code);
-        return sum + (p ? exchangeItemPrice(p) * row.qty : 0);
+        return sum + exchangeRowValue(p, row);
     }, 0);
     const net = exchangeValue - returnValue;
 
@@ -15628,17 +17169,11 @@ function openImportExchangeModal(importCode) {
         showToast('Toàn bộ sản phẩm trong phiếu nhập này đã được trả hoặc đổi hết.', 'warning');
         return;
     }
-    currentImportExchange = {
-        source: imp,
-        selected: new Map(),
-        filterMode: 'all',
-        limit: 30
-    };
+    currentImportExchange = { source: imp, selected: new Map(), filterMode: 'all', limit: 30 };
     document.getElementById('imex-src-code').textContent = imp.code;
     const ncc = importSupplierInfo(imp);
-    document.getElementById('imex-src-supplier').textContent = `${ncc.name || ''}${
-        ncc.phone ? ' · ' + ncc.phone : ''
-    }`;
+    document.getElementById('imex-src-supplier').textContent =
+        `${ncc.name || ''}${ncc.phone ? ' · ' + ncc.phone : ''}`;
 
     const branchEl = document.getElementById('imex-src-branch');
     if (branchEl) {
@@ -15654,6 +17189,7 @@ function openImportExchangeModal(importCode) {
     }
 
     document.getElementById('imex-reason').value = '';
+    syncImportExchangeTimeField(true);
     const searchEl = document.getElementById('imex-product-search');
     if (searchEl) searchEl.value = '';
     document.getElementById('imex-product-search-clear')?.classList.add('hidden');
@@ -16307,11 +17843,7 @@ function collectImportExchangeItems() {
         if (!p) continue;
         const qty = Math.max(0, parseInt(entry.qty, 10) || 0);
         if (!qty) continue;
-        const row = {
-            code: p.code,
-            qty,
-            price: Math.max(0, parseInt(entry.price, 10) || 0)
-        };
+        const row = { code: p.code, qty, price: Math.max(0, parseInt(entry.price, 10) || 0) };
         if (p.hasImei) {
             row.imeis = Array.isArray(entry.imeis) ? [...entry.imeis] : [];
             if (row.imeis.length !== qty) continue;
@@ -16500,6 +18032,17 @@ async function submitImportExchange() {
     }
     const btn = document.getElementById('imex-submit-btn');
     const prevText = btn?.textContent;
+    // Thời gian đổi hàng nhập tay: chỉ gửi khi có quyền và người dùng đã chọn.
+    const exchangeTime = hasPermission('editTime')
+        ? (document.getElementById('imex-time-input')?.value || '').trim()
+        : '';
+    if (exchangeTime) {
+        const picked = new Date(exchangeTime);
+        if (Number.isNaN(picked.getTime()) || picked.getTime() > Date.now() + 60000) {
+            showToast('Thời gian đổi hàng không hợp lệ hoặc ở tương lai.', 'error');
+            return;
+        }
+    }
     setModalSubmitting('import-exchange-modal', true);
     if (btn) {
         btn.disabled = true;
@@ -16511,7 +18054,8 @@ async function submitImportExchange() {
             returnItems,
             exchangeItems,
             method: document.getElementById('imex-method')?.value || 'transfer',
-            reason: document.getElementById('imex-reason')?.value.trim() || ''
+            reason: document.getElementById('imex-reason')?.value.trim() || '',
+            time: exchangeTime || undefined
         });
         clearModalSnapshot('import-exchange-modal');
         document.getElementById('import-exchange-modal')?.classList.add('hidden');
@@ -16600,6 +18144,7 @@ async function copyCancelledImport(code) {
         name: it.name || it.code,
         qty: Number(it.qty) || 0,
         price: Number(it.price) || 0,
+        salePrice: Number(it.salePrice ?? it.productSnapshot?.price ?? 0) || 0,
         total: (Number(it.qty) || 0) * (Number(it.price) || 0),
         hasImei: Boolean(it.hasImei || (Array.isArray(it.imeis) && it.imeis.length > 0)),
         imeis: Array.isArray(it.imeis) ? [...it.imeis] : [],
@@ -16780,6 +18325,45 @@ function resetImportTime() {
     updateImportTimeVisualState();
 }
 
+// Ô "Thời gian đổi hàng" của modal đổi hàng NCC: cùng quy tắc với ô thời gian nhập hàng.
+function syncImportExchangeTimeField(reset = false) {
+    const wrap = document.getElementById('imex-time-field');
+    const input = document.getElementById('imex-time-input');
+    if (!wrap || !input) return;
+    const allowed = hasPermission('editTime');
+    wrap.classList.toggle('hidden', !allowed);
+    if (reset || !allowed) input.value = '';
+    if (allowed) input.max = toDateTimeLocalValue(new Date());
+    updateImportExchangeTimeState();
+}
+
+function updateImportExchangeTimeState() {
+    const wrap = document.getElementById('imex-time-field');
+    const input = document.getElementById('imex-time-input');
+    const resetBtn = document.getElementById('imex-time-reset-btn');
+    const hint = document.getElementById('imex-time-hint');
+    if (!wrap || !input) return;
+    const val = (input.value || '').trim();
+    const picked = val ? new Date(val) : null;
+    const invalid =
+        Boolean(val) && (Number.isNaN(picked.getTime()) || picked.getTime() > Date.now() + 60000);
+    wrap.classList.toggle('border-rose-300', invalid);
+    wrap.classList.toggle('bg-rose-50', invalid);
+    if (resetBtn) resetBtn.classList.toggle('hidden', !val);
+    if (hint)
+        hint.textContent = !val
+            ? 'Để trống sẽ lấy giờ thực tế lúc lưu phiếu.'
+            : invalid
+              ? 'Thời gian đổi hàng không được ở tương lai.'
+              : `Phiếu trả, phiếu nhập và phiếu thu/chi ghi nhận vào ${formatDateTimeLocalDisplay(val)}.`;
+}
+
+function resetImportExchangeTime() {
+    const input = document.getElementById('imex-time-input');
+    if (input) input.value = '';
+    updateImportExchangeTimeState();
+}
+
 function updateImportPayment() {
     const mode = document.getElementById('import-payment-state').value;
     const total = currentImportItems.reduce((sum, i) => sum + i.qty * i.price, 0);
@@ -16941,6 +18525,7 @@ function selectImportProduct(code) {
             name: prod.name,
             qty: isImei ? 0 : 1,
             price: prod.costPrice || 0,
+            salePrice: prod.price || 0,
             total: isImei ? 0 : prod.costPrice || 0,
             hasImei: isImei,
             imeis: [],
@@ -17069,12 +18654,23 @@ function addImeisToItem(code, imeisToAdd) {
             continue;
         }
         item.imeis.push(serial);
-        item.imeiDetails[serial] = { images: [], conditionDetail: '', videoUrl: '' };
+        const detail = {
+            images: [],
+            conditionDetail: '',
+            videoUrl: ''
+        };
+        if (item.salePrice > 0) detail.salePrice = item.salePrice;
+        item.imeiDetails[serial] = detail;
         occupied.add(serial);
         added++;
     }
     item.hasImei = true;
     item.qty = item.imeis.length;
+    for (const serial of item.imeis) {
+        if (!item.imeiDetails[serial]) item.imeiDetails[serial] = {};
+        if (item.imeiDetails[serial].salePrice === undefined && item.salePrice > 0)
+            item.imeiDetails[serial].salePrice = item.salePrice;
+    }
     item.total = item.qty * item.price;
     item.scanFeedback = `Đã thêm ${added} máy${rejected.length ? ` · ${rejected.length} mã trùng/không hợp lệ: ${rejected.join(', ')}` : ''}`;
     renderImportItemsTable();
@@ -17186,7 +18782,25 @@ function openMediaPreview(url) {
     }
     const img = document.getElementById('global-preview-img');
     if (img) img.src = url;
+    const opener = document.activeElement;
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-label', 'Xem ảnh lớn');
+    const close = modal.querySelector('#preview-close-btn');
+    modal.onclick = (e) => {
+        if (e.target === modal || e.target === close) {
+            modal.classList.add('hidden');
+            opener?.focus();
+        }
+    };
+    modal.onkeydown = (e) => {
+        if (e.key === 'Tab') {
+            e.preventDefault();
+            close.focus();
+        }
+    };
     modal.classList.remove('hidden');
+    close.focus();
 }
 
 function openAddSupplierFromImport() {
@@ -17232,6 +18846,43 @@ function updateImportItemPrice(code, rawVal) {
     renderImportItemsTable();
 }
 
+function updateImportItemSalePrice(code, rawVal) {
+    const item = currentImportItems.find((i) => i.code === code);
+    if (!item) return;
+    const newPrice = positiveVnd(rawVal);
+    if (!newPrice) {
+        showToast('Giá bán phải là số nguyên lớn hơn 0.', 'warning');
+        renderImportItemsTable();
+        return;
+    }
+    const oldPrice = item.salePrice;
+    item.salePrice = newPrice;
+    if (item.hasImei) {
+        // Giá dòng chỉ là mặc định: giữ nguyên máy đã được chỉnh giá riêng.
+        for (const serial of item.imeis || []) {
+            const detail = item.imeiDetails[serial];
+            if (!detail) item.imeiDetails[serial] = { salePrice: newPrice };
+            else if (detail.salePrice === undefined || detail.salePrice === oldPrice)
+                detail.salePrice = newPrice;
+        }
+    }
+    renderImportItemsTable();
+}
+
+function updateImportImeiSalePrice(code, imei, rawVal) {
+    const item = currentImportItems.find((i) => i.code === code);
+    if (!item || !item.hasImei) return;
+    const newPrice = positiveVnd(rawVal);
+    if (!newPrice) {
+        showToast('Giá bán phải là số nguyên lớn hơn 0.', 'warning');
+        renderImportItemsTable();
+        return;
+    }
+    if (!item.imeiDetails[imei]) item.imeiDetails[imei] = {};
+    item.imeiDetails[imei].salePrice = newPrice;
+    renderImportItemsTable();
+}
+
 function removeImportItem(code) {
     if (importUploads || importSaving || importRequestId) return;
     currentImportItems = currentImportItems.filter((i) => i.code !== code);
@@ -17246,7 +18897,7 @@ function renderImportDevices(item, details) {
         const device = document.createElement('div');
         device.className = 'import-device';
         device.innerHTML = renderHTML`<div class="import-device-head"><strong>${serial}</strong><div class="import-device-actions"><label class="import-upload-btn">+ Tải ảnh<input type="file" accept="image/*" multiple class="hidden"></label><button type="button" aria-label="Xóa IMEI ${serial}">Xóa</button></div></div>
-        <div class="import-device-fields"><label>Tình trạng<select><option value="">Chưa kiểm định</option><option value="new">Mới</option><option value="like_new">Như mới</option><option value="good">Tốt</option><option value="fair">Khá</option></select></label><label>Ghi chú kiểm định<input type="text" value="${info.conditionDetail || ''}" placeholder="Pin, ngoại hình…"></label></div>
+        <div class="import-device-fields"><label>Giá bán (đ)<input type="text" inputmode="numeric" value="${info.salePrice != null ? formatVND(info.salePrice) : item.salePrice > 0 ? formatVND(item.salePrice) : ''}" placeholder="${item.salePrice > 0 ? formatVND(item.salePrice) : 'Giá chung'}" aria-label="Giá bán IMEI ${serial}"></label><label>Tình trạng<select><option value="">Chưa kiểm định</option><option value="new">Mới</option><option value="like_new">Như mới</option><option value="good">Tốt</option><option value="fair">Khá</option></select></label><label>Ghi chú kiểm định<input type="text" value="${info.conditionDetail || ''}" placeholder="Pin, ngoại hình…"></label></div>
         <div class="import-device-images"></div>`;
         device.querySelector('button').onclick = () => removeInlineImei(item.code, serial);
         const select = device.querySelector('select');
@@ -17255,7 +18906,10 @@ function renderImportDevices(item, details) {
             if (select.value) updateDeviceCondition(item.code, serial, select.value);
             else delete item.imeiDetails[serial].condition;
         };
-        device.querySelector('input:not([type=file])').oninput = (e) =>
+        const textInputs = device.querySelectorAll('input:not([type=file])');
+        textInputs[0].onchange = (e) =>
+            updateImportImeiSalePrice(item.code, serial, e.target.value);
+        textInputs[1].oninput = (e) =>
             updateDeviceConditionDetail(item.code, serial, e.target.value);
         device.querySelector('input[type=file]').onchange = (e) =>
             handleDeviceImageUpload(item.code, serial, e);
@@ -17288,14 +18942,18 @@ function renderImportItemsTable() {
         row.className = 'import-row';
         row.innerHTML = renderHTML`<div class="import-row-main">
             <div class="import-row-name"><strong>${item.name}</strong><span class="import-hint">${item.code}${item.hasImei ? ' · IMEI' : ''}</span></div>
-            <label>Số lượng<input type="number" min="${item.hasImei ? 0 : 1}" value="${item.qty}" aria-label="Số lượng ${item.name}"></label>
-            <label>Giá nhập (đ)<input type="number" min="0" step="1" value="${item.price}" aria-label="Giá nhập ${item.name}"></label>
+            <label>Số lượng<input data-import-qty type="number" min="${item.hasImei ? 0 : 1}" value="${item.qty}" aria-label="Số lượng ${item.name}"></label>
+            <label>Giá nhập (đ)<input data-import-cost-price type="number" min="0" step="1" value="${item.price}" aria-label="Giá nhập ${item.name}"></label>
+            <label>Giá bán (đ)<input data-import-sale-price type="text" inputmode="numeric" value="${item.salePrice > 0 ? formatVND(item.salePrice) : ''}" aria-label="Giá bán ${item.name}"></label>
             <div class="import-line-total"><span class="import-hint">Thành tiền</span><br><strong>${formatVND(item.total)} đ</strong></div>
             <button type="button" aria-label="Xóa ${item.name}">×</button></div>`;
-        const inputs = row.querySelectorAll('input');
-        inputs[0].readOnly = item.hasImei;
-        inputs[0].onchange = () => updateImportItemQty(item.code, inputs[0].value);
-        inputs[1].onchange = () => updateImportItemPrice(item.code, inputs[1].value);
+        const qtyInput = row.querySelector('[data-import-qty]');
+        const costPriceInput = row.querySelector('[data-import-cost-price]');
+        const salePriceInput = row.querySelector('[data-import-sale-price]');
+        qtyInput.readOnly = item.hasImei;
+        qtyInput.onchange = () => updateImportItemQty(item.code, qtyInput.value);
+        costPriceInput.onchange = () => updateImportItemPrice(item.code, costPriceInput.value);
+        salePriceInput.onchange = () => updateImportItemSalePrice(item.code, salePriceInput.value);
         row.querySelector('button').onclick = () => removeImportItem(item.code);
         if (item.hasImei) renderImportSerialRow(item, row, opened);
         else {
@@ -17490,6 +19148,8 @@ async function saveNewImport() {
             item.qty < 1 ||
             !Number.isSafeInteger(item.price) ||
             item.price < 0 ||
+            !Number.isSafeInteger(item.salePrice ?? 0) ||
+            (item.salePrice ?? 0) < 0 ||
             (item.hasImei && item.qty !== item.imeis.length)
         )
             return importStatus(
@@ -17517,7 +19177,20 @@ async function saveNewImport() {
     setImportSaving(true);
     importStatus('Đang ghi nhận phiếu. Không đóng trang khi chưa có kết quả.');
     try {
-        const items = currentImportItems.map(({ scanFeedback, ...item }) => item);
+        const items = currentImportItems.map(({ scanFeedback, ...item }) => {
+            const row = { ...item };
+            if (!(row.salePrice > 0)) delete row.salePrice;
+            if (row.imeiDetails) {
+                row.imeiDetails = Object.fromEntries(
+                    Object.entries(row.imeiDetails).map(([serial, detail]) => {
+                        const d = { ...detail };
+                        if (!(d.salePrice > 0)) delete d.salePrice;
+                        return [serial, d];
+                    })
+                );
+            }
+            return row;
+        });
         const receipt = await KVStore.command('import', {
             branch,
             supplierCode,
@@ -17542,7 +19215,14 @@ async function saveNewImport() {
     }
 }
 window.addEventListener('beforeunload', (event) => {
-    if (currentImportItems.length || importSaving || importRequestId) {
+    if (
+        currentImportItems.length ||
+        importSaving ||
+        importRequestId ||
+        (imeiDraft &&
+            !imeiEl('product-imeis-modal').classList.contains('hidden') &&
+            (imeiDraft.changes.size || imeiDraft.uploading || imeiDraft.saving))
+    ) {
         event.preventDefault();
         event.returnValue = '';
     }
@@ -17559,14 +19239,12 @@ function loadMoreCustomers() {
     renderCustomers();
 }
 
-function sortCustomersBy(field) {
+function sortCustomersBy(field, direction) {
     const activeBtnId = document.activeElement?.id;
-    if (customerSortField === field) {
-        customerSortAsc = !customerSortAsc;
-    } else {
-        customerSortField = field;
-        customerSortAsc = true;
-    }
+    customerSortAsc = direction
+        ? direction === 'ascending'
+        : customerSortField !== field || !customerSortAsc;
+    customerSortField = field;
     renderCustomers();
     if (activeBtnId && document.getElementById(activeBtnId)) {
         document.getElementById(activeBtnId).focus();
@@ -17593,7 +19271,7 @@ function renderCustomers() {
         );
 
     if (list.length === 0) {
-        tbody.innerHTML = getEmptyStateRow(8, 'Không tìm thấy khách hàng phù hợp');
+        showEmptyList(tbody, 'khách hàng', q, 'openAddCustomerModal', renderCustomers);
         const countEl = document.getElementById('customers-total-count');
         if (countEl) countEl.textContent = 'Hiển thị 0 khách hàng';
         document.getElementById('customers-load-more-btn')?.classList.add('hidden');
@@ -17873,14 +19551,12 @@ let supplierModalCallback = null;
 let supplierSortField = null;
 let supplierSortAsc = true;
 
-function sortSuppliersBy(field) {
+function sortSuppliersBy(field, direction) {
     const activeBtnId = document.activeElement?.id;
-    if (supplierSortField === field) {
-        supplierSortAsc = !supplierSortAsc;
-    } else {
-        supplierSortField = field;
-        supplierSortAsc = true;
-    }
+    supplierSortAsc = direction
+        ? direction === 'ascending'
+        : supplierSortField !== field || !supplierSortAsc;
+    supplierSortField = field;
     renderSuppliers();
     if (activeBtnId && document.getElementById(activeBtnId)) {
         document.getElementById(activeBtnId).focus();
@@ -17904,7 +19580,13 @@ function renderSuppliers() {
     }
 
     if (list.length === 0) {
-        tbody.innerHTML = getEmptyStateRow(8, 'Không tìm thấy nhà cung cấp phù hợp');
+        showEmptyList(
+            tbody,
+            'nhà cung cấp',
+            q || Object.keys(adv).length,
+            'openAddSupplierModal',
+            renderSuppliers
+        );
         const countEl = document.getElementById('suppliers-total-count');
         if (countEl) countEl.textContent = 'Hiển thị 0 nhà cung cấp';
         return;
@@ -18114,14 +19796,12 @@ let cashbookRenderScope = '';
 let cashbookSortField = null;
 let cashbookSortAsc = true;
 
-function sortCashbookBy(field) {
+function sortCashbookBy(field, direction) {
     const activeBtnId = document.activeElement?.id;
-    if (cashbookSortField === field) {
-        cashbookSortAsc = !cashbookSortAsc;
-    } else {
-        cashbookSortField = field;
-        cashbookSortAsc = true;
-    }
+    cashbookSortAsc = direction
+        ? direction === 'ascending'
+        : cashbookSortField !== field || !cashbookSortAsc;
+    cashbookSortField = field;
     renderCashbook();
     if (activeBtnId && document.getElementById(activeBtnId)) {
         document.getElementById(activeBtnId).focus();
@@ -18243,9 +19923,13 @@ function renderCashbook() {
 
     const visibleCashbook = list.slice(0, cashbookRenderLimit);
     if (list.length === 0) {
-        tbody.innerHTML = getEmptyStateRow(
-            8,
-            `Không có phiếu thu chi nào phù hợp ${isAll ? 'toàn hệ thống' : 'tại ' + currentBranch}`
+        showEmptyList(
+            tbody,
+            'phiếu thu chi',
+            dateFilter !== 'all' || fundFilter !== 'all',
+            null,
+            renderCashbook,
+            'Lập phiếu thu hoặc phiếu chi bằng các nút phía trên.'
         );
         const countEl = document.getElementById('cashbook-total-count');
         if (countEl) countEl.textContent = 'Hiển thị 0 phiếu thu chi';
@@ -18788,6 +20472,21 @@ function setupKeyboardShortcuts() {
             return;
         }
         if (e.key === 'Escape') {
+            const preview = document.getElementById('global-media-preview-modal');
+            if (preview && !preview.classList.contains('hidden')) {
+                e.preventDefault();
+                preview.querySelector('#preview-close-btn').click();
+                return;
+            }
+            if (
+                imeiDraft &&
+                !imeiEl('product-imeis-modal').classList.contains('hidden') &&
+                imeiEl('action-dialog').classList.contains('hidden') &&
+                devicePanelClose()
+            ) {
+                e.preventDefault();
+                return;
+            }
             toggleQuickCreateMenu(false);
             closeGlobalCmdSearch();
             toggleMobileSidebar(false);
@@ -18845,6 +20544,8 @@ function toggleStar(td, key) {
 let tableCheckboxesReady = false;
 function updateTableBulkSelectionUI(table) {
     if (!table) return;
+    const body = table.tBodies[0];
+    if (body && !body.rows[0]?.classList.contains('record')) prepareManagementList(body);
     const headerCb = table.querySelector('thead input.kv-checkbox');
     const rowCbs = [...table.querySelectorAll('tbody input.kv-checkbox:not(:disabled)')];
     const checkedCount = rowCbs.filter((r) => r.checked).length;
@@ -19173,7 +20874,8 @@ function setupSearchInputs() {
         'customer-search-input',
         'supplier-search-input',
         'rep-table-search',
-        'shared-product-search'
+        'shared-product-search',
+        'shared-search-input'
     ];
     searchIds.forEach((id) => {
         const input = document.getElementById(id);
@@ -19309,10 +21011,7 @@ const ROLE_PRESETS = {
             settings: false
         }
     },
-    custom: {
-        name: 'Tùy chỉnh',
-        permissions: {}
-    }
+    custom: { name: 'Tùy chỉnh', permissions: {} }
 };
 
 function getRoleDisplayName(role) {
@@ -20118,8 +21817,24 @@ async function deleteStaff(staffId) {
 
 function invoiceLineNet(inv, item) {
     if (item.netTotal != null) return item.netTotal;
-    const subtotal = inv.items.reduce((sum, i) => sum + i.qty * i.price, 0);
-    return subtotal ? Math.round((item.qty * item.price * inv.total) / subtotal) : 0;
+    const subtotal = (inv.items || []).reduce((sum, i) => sum + invoiceLineGross(i), 0);
+    return subtotal ? Math.round((invoiceLineGross(item) * inv.total) / subtotal) : 0;
+}
+function invoiceLineGross(item) {
+    return Number.isFinite(item?.total) ? item.total : (item?.qty || 0) * (item?.price || 0);
+}
+function returnLineRefundPreview(inv, item, qty, selectedImeis = []) {
+    if (!item || qty <= 0) return 0;
+    const net = invoiceLineNet(inv, item);
+    if (item.imeiPrices && selectedImeis.length) {
+        const grossTotal = invoiceLineGross(item);
+        const selectedGross = selectedImeis.reduce(
+            (sum, serial) => sum + (Number(item.imeiPrices[serial] ?? item.price) || 0),
+            0
+        );
+        return grossTotal > 0 ? Math.round((net * selectedGross) / grossTotal) : 0;
+    }
+    return Math.round((net * qty) / item.qty);
 }
 function guardMutation(fn) {
     return async function (...args) {
@@ -20205,12 +21920,15 @@ function getProductImeiEntry(prod, imei) {
     const thumb = imeiImgs[0] || prodImgs[0] || '';
     const cond = d.condition || prod?.condition || 'new';
     const condDetail = d.conditionDetail || prod?.conditionDetail || '';
+    const salePrice = Number.isSafeInteger(d.salePrice) ? d.salePrice : Number(prod?.price) || 0;
     return {
         imei,
         images: imeiImgs.length ? imeiImgs : prodImgs,
         thumb,
+        description: d.description || prod.description || '',
         condition: cond,
-        conditionDetail: condDetail
+        conditionDetail: condDetail,
+        salePrice
     };
 }
 
@@ -20263,7 +21981,8 @@ function addProductOrImeisToCatalogSelection(prod) {
                 code: prod.code,
                 imei: im,
                 name: prod.name,
-                displayPrice: Number(prod.price) || 0,
+                displayPrice: info.salePrice,
+                description: info.description,
                 thumb: info.thumb,
                 conditionDetail: info.conditionDetail
             });
@@ -20417,7 +22136,7 @@ function renderCatalogImeiPickerRow(p, im) {
                 ${trustedHTML(thumbHtml)}
                 <div class="min-w-0">
                     <div class="font-mono font-bold text-gray-800 truncate">IMEI: ${im}</div>
-                    <div class="text-[10.5px] text-gray-500 truncate">${info.conditionDetail || 'Ảnh riêng theo IMEI'} · ${info.images.length} ảnh</div>
+                    <div class="text-[10.5px] text-gray-500 truncate">${info.description || info.conditionDetail || 'Ảnh theo IMEI'} · ${info.images.length} ảnh</div>
                 </div>
             </div>
             <span class="text-[10.5px] font-semibold text-[#E04F16] flex-shrink-0">Chọn máy</span>
@@ -20525,7 +22244,8 @@ function toggleCatalogImeiSelection(code, imei) {
             code: prod.code,
             imei,
             name: prod.name,
-            displayPrice: Number(prod.price) || 0,
+            displayPrice: info.salePrice,
+            description: info.description,
             thumb: info.thumb,
             conditionDetail: info.conditionDetail
         });
@@ -20747,7 +22467,7 @@ function openCatalogDraftPreview() {
                 thumb && safeMediaUrl(thumb)
                     ? `<img src="${escapeHTML(safeMediaUrl(thumb))}" alt="${escapeHTML(it.name)}" class="w-full h-full object-contain p-3" />`
                     : `<div class="w-full h-full flex flex-col items-center justify-center p-6 text-center select-none bg-gradient-to-b from-slate-50 to-slate-100/80"><span class="text-[12px] font-semibold text-slate-500">Chưa có ảnh</span><span class="text-[10.5px] text-slate-400 mt-0.5">Liên hệ để nhận ảnh chụp thực tế</span></div>`;
-            const metaParts = [prod?.conditionDetail || it.conditionDetail].filter(Boolean);
+            const metaParts = [it.conditionDetail || prod?.conditionDetail].filter(Boolean);
             return `
             <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden flex flex-col h-full">
                 <div class="relative w-full aspect-square bg-gradient-to-b from-slate-50/60 to-white flex items-center justify-center overflow-hidden border-b border-slate-100">
@@ -21048,10 +22768,7 @@ async function setPublicCatalogExpiry(catalogId) {
     try {
         const res = await KVStore.request(`/api/catalogs/${encodeURIComponent(catalogId)}/extend`, {
             method: 'POST',
-            body: JSON.stringify({
-                expiresInHours: Number(result.value) * 24,
-                allowLimited: true
-            })
+            body: JSON.stringify({ expiresInHours: Number(result.value) * 24, allowLimited: true })
         });
         showToast(
             `Đã đặt thời hạn catalog đến ${formatCatalogExpiryDisplay(res.catalog?.expiresAt)}.`,
@@ -21128,15 +22845,6 @@ function openApiTokensModal() {
         baseUrlInput.value = origin;
     }
 
-    const branchSelect = document.getElementById('new-token-branch');
-    if (branchSelect) {
-        const branches = KVStore.data?.branches || [];
-        branchSelect.innerHTML = renderHTML`
-            <option value="">Chọn chi nhánh</option>
-            ${trustedHTML(branches.map((b) => renderHTML`<option value="${b.name}">${b.name}</option>`).join(''))}
-        `;
-    }
-
     toggleCreateTokenForm(false);
     document.getElementById('new-token-banner')?.classList.add('hidden');
     modal.classList.remove('hidden');
@@ -21182,10 +22890,7 @@ async function saveVtpConfig(e) {
             password: document.getElementById('vtp-password').value,
             webhookSecret: document.getElementById('vtp-webhook-secret').value
         };
-        await KVStore.request('/api/vtp/config', {
-            method: 'POST',
-            body: JSON.stringify(input)
-        });
+        await KVStore.request('/api/vtp/config', { method: 'POST', body: JSON.stringify(input) });
         status.textContent = 'Đã lưu cấu hình Viettel Post.';
         showToast('Đã lưu kết nối Viettel Post.', 'success');
         document.getElementById('vtp-password').value = '';
@@ -21210,11 +22915,64 @@ function closeApiTokensModal() {
     document.getElementById('api-tokens-modal')?.classList.add('hidden');
 }
 
+function setupKeyBranches() {
+    const list = document.getElementById('key-branches');
+    const all = document.getElementById('key-all');
+    const selected = document.getElementById('key-selected');
+    const search = document.getElementById('key-search');
+    selected.checked = true;
+    search.value = '';
+    const branches = KVStore.data?.branches || [];
+    list.replaceChildren();
+    for (const branch of branches) {
+        const label = document.createElement('label');
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.value = branch.id;
+        const code = document.createElement('small');
+        code.textContent = branch.code || '';
+        label.append(box, branch.name, code);
+        list.append(label);
+    }
+    const boxes = [...list.querySelectorAll('input')];
+    const refresh = () => {
+        document.getElementById('key-picked').hidden = all.checked;
+        document.getElementById('key-count').textContent =
+            `Đã chọn ${boxes.filter((b) => b.checked).length}/${boxes.length} chi nhánh`;
+        const query = foldText(search.value.trim());
+        for (const label of list.children)
+            label.hidden = !foldText(label.textContent).includes(query);
+        document.getElementById('key-no-results').hidden = boxes.some(
+            (b) => !b.parentElement.hidden
+        );
+        if (all.checked || boxes.some((b) => b.checked)) {
+            selected.removeAttribute('aria-invalid');
+            if (document.getElementById('new-token-name').value.trim())
+                document.getElementById('new-token-error').classList.add('hidden');
+        }
+    };
+    const setSelection = (checked) => {
+        search.value = '';
+        boxes.forEach((b) => (b.checked = checked));
+        refresh();
+    };
+    all.onchange = selected.onchange = list.onchange = search.oninput = refresh;
+    document.getElementById('key-select-current').onclick = () => setSelection(true);
+    document.getElementById('key-clear').onclick = () => setSelection(false);
+    refresh();
+}
+
 function toggleCreateTokenForm(show = true) {
     const card = document.getElementById('create-token-form-card');
     if (!card) return;
     card.classList.toggle('hidden', !show);
     if (show) {
+        setupKeyBranches();
+        document.getElementById('new-token-error').classList.add('hidden');
+        document.getElementById('key-selected').removeAttribute('aria-invalid');
+        document.getElementById('new-token-name').removeAttribute('aria-invalid');
+        document.getElementById('new-token-banner').classList.add('hidden');
+        document.getElementById('new-token-raw-value').value = '';
         document.getElementById('new-token-name')?.focus();
     }
 }
@@ -21241,16 +22999,28 @@ function renderApiTokensTable() {
     tbody.innerHTML = loadedApiTokens
         .map((tok) => {
             const badge =
-                tok.status === 'active'
-                    ? renderHTML`<span class="kv-badge kv-badge-success">Đang hoạt động</span>`
-                    : tok.status === 'expired'
-                      ? renderHTML`<span class="kv-badge kv-badge-warning">Đã hết hạn</span>`
-                      : renderHTML`<span class="kv-badge kv-badge-danger">Đã thu hồi</span>`;
+                tok.status === 'invalid'
+                    ? renderHTML`<span class="kv-badge kv-badge-warning">Cần tạo lại</span>`
+                    : tok.status === 'active'
+                      ? renderHTML`<span class="kv-badge kv-badge-success">Đang hoạt động</span>`
+                      : tok.status === 'expired'
+                        ? renderHTML`<span class="kv-badge kv-badge-warning">Đã hết hạn</span>`
+                        : renderHTML`<span class="kv-badge kv-badge-danger">Đã thu hồi</span>`;
             const expiryStr = formatCatalogExpiryDisplay(tok.expiresAt);
             const lastUsedStr = tok.lastUsedAt
                 ? formatCatalogExpiryDisplay(tok.lastUsedAt)
                 : 'Chưa dùng';
-            const branchStr = tok.branch === 'ALL' || !tok.branch ? 'Toàn bộ' : tok.branch;
+            const branches = tok.branches || [];
+            const branchStr = tok.allBranches
+                ? 'Tất cả chi nhánh'
+                : branches.length > 1
+                  ? trustedHTML(
+                        renderHTML`<details><summary>${branches.length} chi nhánh</summary><ul>${trustedHTML(branches.map((b) => renderHTML`<li>${b.name}</li>`).join(''))}</ul></details>`
+                    )
+                  : branches[0]?.name ||
+                    (tok.branch && tok.branch !== 'ALL' && tok.branch !== ALL_BRANCHES
+                        ? tok.branch
+                        : 'Phạm vi không hợp lệ');
 
             return renderHTML`
                 <tr class="border-b border-gray-100 hover:bg-gray-50/70" data-token-id="${tok.id}">
@@ -21279,7 +23049,10 @@ function renderApiTokensTable() {
 }
 async function submitCreateApiToken() {
     const name = (document.getElementById('new-token-name')?.value || '').trim();
-    const branch = document.getElementById('new-token-branch')?.value || '';
+    const allBranches = document.getElementById('key-all').checked;
+    const branchIds = [...document.querySelectorAll('#key-branches input:checked')].map(
+        (b) => b.value
+    );
     const expiresInDays = Number(document.getElementById('new-token-expiry')?.value || 0);
 
     const errorEl = document.getElementById('new-token-error');
@@ -21297,7 +23070,7 @@ async function submitCreateApiToken() {
         errorEl.classList.add('hidden');
     }
     document.getElementById('new-token-name')?.removeAttribute('aria-invalid');
-    document.getElementById('new-token-branch')?.removeAttribute('aria-invalid');
+    document.getElementById('key-selected').removeAttribute('aria-invalid');
 
     if (!name) {
         showTokenError(
@@ -21307,10 +23080,10 @@ async function submitCreateApiToken() {
         return;
     }
 
-    if (!branch) {
+    if (!allBranches && !branchIds.length) {
         showTokenError(
-            'Vui lòng chọn chi nhánh cho token.',
-            document.getElementById('new-token-branch')
+            'Vui lòng chọn ít nhất một chi nhánh.',
+            document.getElementById('key-selected')
         );
         return;
     }
@@ -21320,7 +23093,11 @@ async function submitCreateApiToken() {
     try {
         const res = await KVStore.request('/api/tokens', {
             method: 'POST',
-            body: JSON.stringify({ name, branch, expiresInDays })
+            body: JSON.stringify({
+                name,
+                expiresInDays,
+                ...(allBranches ? { allBranches: true } : { branchIds })
+            })
         });
 
         const created = res.token;
@@ -21382,9 +23159,7 @@ async function deleteApiToken(tokenId) {
     if (!confirmed) return;
 
     try {
-        await KVStore.request(`/api/tokens/${encodeURIComponent(tokenId)}`, {
-            method: 'DELETE'
-        });
+        await KVStore.request(`/api/tokens/${encodeURIComponent(tokenId)}`, { method: 'DELETE' });
         showToast('Đã xóa API Token!', 'success');
         await loadApiTokensList();
     } catch (error) {

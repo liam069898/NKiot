@@ -24,7 +24,7 @@ function validateMedia(record) {
             !['new', 'like_new', 'good', 'fair'].includes(value.condition)
         )
             reject();
-        for (const key of ['conditionDetail', 'description'])
+        for (const key of ['conditionDetail', 'description', 'internalNote'])
             if (
                 value[key] !== undefined &&
                 (typeof value[key] !== 'string' || value[key].length > 5000)
@@ -52,4 +52,27 @@ function validateMedia(record) {
         }
     }
 }
-module.exports = { validateMedia };
+// Only publish information intended for the partner, never staff notes or sold units.
+function sharedDeviceDetails(product) {
+    const result = [];
+    for (const serial of product.imeis || []) {
+        const detail = product.imeiDetails?.[serial];
+        if (!detail) continue;
+        const fields = [
+            'images',
+            'videoUrl',
+            'condition',
+            'conditionDetail',
+            'description',
+            'salePrice'
+        ];
+        result.push([
+            serial,
+            Object.fromEntries(
+                fields.filter((k) => Object.hasOwn(detail, k)).map((k) => [k, detail[k]])
+            )
+        ]);
+    }
+    return Object.fromEntries(result);
+}
+module.exports = { validateMedia, sharedDeviceDetails };
