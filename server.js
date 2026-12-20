@@ -324,6 +324,11 @@ async function handler(req, res) {
         }
 
         if (url.pathname.startsWith('/api/')) {
+            if (url.pathname === '/api/sepay/webhook' && req.method === 'POST') {
+                const bank = require('./bank-service');
+                const result = bank.handleWebhook(await body(req), req.headers.authorization);
+                return json(res, 200, { success: true, duplicate: result.duplicate });
+            }
             // Webhook Viettel Post: không cần phiên đăng nhập, xác thực bằng secret riêng.
             if (url.pathname === '/api/vtp/webhook' && req.method === 'POST') {
                 // Viettel Post yêu cầu luôn nhận HTTP 200; nút "Kiểm tra kết nối" của hãng có thể
@@ -486,6 +491,71 @@ async function handler(req, res) {
                     url.searchParams.get('serial')
                 );
                 return json(res, 200, { success: true, history });
+            }
+            if (url.pathname.startsWith('/api/bank/')) auth.requirePermission(user, 'cashbook');
+            if (url.pathname === '/api/bank/config' && req.method === 'GET') {
+                auth.requirePermission(user, 'settings');
+                return json(res, 200, {
+                    success: true,
+                    config: require('./bank-service').publicConfig(user)
+                });
+            }
+            if (url.pathname === '/api/bank/config' && req.method === 'POST') {
+                auth.requirePermission(user, 'settings');
+                return json(res, 200, {
+                    success: true,
+                    config: require('./bank-service').saveConfig(user, await body(req))
+                });
+            }
+            if (url.pathname === '/api/bank/accounts' && req.method === 'GET')
+                return json(res, 200, {
+                    success: true,
+                    accounts: require('./bank-service').accounts(user)
+                });
+            if (url.pathname === '/api/bank/accounts' && req.method === 'POST') {
+                auth.requirePermission(user, 'settings');
+                return json(res, 201, {
+                    success: true,
+                    account: require('./bank-service').saveAccount(user, await body(req))
+                });
+            }
+            if (url.pathname === '/api/bank/transactions' && req.method === 'GET')
+                return json(res, 200, {
+                    success: true,
+                    transactions: require('./bank-service').listTransactions(user, url.searchParams)
+                });
+            if (url.pathname === '/api/bank/reconcile-options' && req.method === 'GET')
+                return json(res, 200, {
+                    success: true,
+                    ...require('./bank-service').reconciliation(
+                        user,
+                        url.searchParams.get('transactionId')
+                    )
+                });
+            if (url.pathname === '/api/bank/dashboard' && req.method === 'GET')
+                return json(res, 200, {
+                    success: true,
+                    ...require('./bank-service').dashboard(user, url.searchParams)
+                });
+            if (url.pathname === '/api/bank/review' && req.method === 'POST') {
+                return json(res, 200, {
+                    success: true,
+                    result: require('./bank-service').review(user, await body(req))
+                });
+            }
+            if (url.pathname === '/api/bank/sync' && req.method === 'POST') {
+                auth.requirePermission(user, 'settings');
+                return json(res, 200, {
+                    success: true,
+                    result: await require('./bank-service').sync(user, (await body(req)).accountId)
+                });
+            }
+            if (url.pathname === '/api/bank/allocate' && req.method === 'POST') {
+                auth.requirePermission(user, 'cashbook');
+                return json(res, 200, {
+                    success: true,
+                    result: require('./bank-service').allocate(user, await body(req))
+                });
             }
             if (url.pathname.startsWith('/api/requests/') && req.method === 'GET') {
                 const requestId = url.pathname.slice('/api/requests/'.length);

@@ -235,6 +235,8 @@ function renderCurrentView() {
             return renderSuppliers();
         case 'cashbook':
             return renderCashbook();
+        case 'bank':
+            return renderBankWorkspace();
         case 'reports':
             return renderReports();
         case 'pos':
@@ -396,6 +398,7 @@ function switchView(viewName) {
         invoices: 'invoices',
         customers: 'customers',
         cashbook: 'cashbook',
+        bank: 'cashbook',
         reports: 'reports',
         sharedWarehouse: 'products',
         delivery: 'shipping'
@@ -19975,6 +19978,21 @@ function renderCashbook() {
                 </td>
                 <td class="py-3 pl-3 pr-4 text-gray-600 text-[12.5px] truncate max-w-[260px]">${tx.note || ''}</td>
             `;
+            if (norm === 'transfer' && tx.id && hasPermission('cashbook')) {
+                const link = document.createElement('button');
+                link.type = 'button';
+                link.className = 'bank-link';
+                link.textContent = 'Tra sao kê';
+                link.setAttribute('aria-label', `Tra sao kê của ${tx.code}`);
+                link.onclick = () => {
+                    ensureBankContext();
+                    resetBankFilters();
+                    bankVoucher = { id: tx.id, code: tx.code };
+                    bankTab = 'transactions';
+                    switchView('bank');
+                };
+                tr.cells[5].append(link);
+            }
             tbody.appendChild(tr);
         });
     }
@@ -20003,6 +20021,508 @@ function renderCashbook() {
         if (remaining > 0) moreBtn.textContent = `Xem thêm (${Math.min(50, remaining)} dòng)`;
     }
     updateTableBulkSelectionUI(tbody.closest('table'));
+}
+
+let bankTab = 'overview';
+const bankEl = (key) => document.getElementById(`bank-${key}`);
+const bankVnd = (value) => `${formatVND(value)} đ`;
+const bankLabels = {
+    unmatched: 'Chưa đối soát',
+    partial: 'Đã gắn một phần',
+    matched: 'Đã khớp',
+    ignored: 'Đã bỏ qua'
+};
+let bankState = null,
+    bankVoucher = null,
+    bankDetail = null,
+    bankContext = '',
+    bankSequence = 0;
+let bankTimer,
+    bankSyncing = false;
+function resetBankFilters() {
+    bankVoucher = null;
+    bankEl('filters').reset();
+    bankEl('account-filter').value = '';
+}
+function switchBankTab(tab) {
+    bankTab = tab;
+    bankVoucher = null;
+    return renderBankWorkspace();
+}
+function bankAccountText(account) {
+    return `${account.label || account.bankName} · ••••${account.accountNumber.slice(-4)}`;
+}
+function clearBankData() {
+    ++bankSequence;
+    clearTimeout(bankTimer);
+    bankEl('content').hidden = true;
+    bankEl('config').hidden = true;
+    bankEl('count').textContent = '';
+    bankEl('reconcile-error').textContent = '';
+    bankState = bankDetail = null;
+    for (const id of [
+        'flow-list',
+        'balance-list',
+        'accounts-list',
+        'transactions-tbody',
+        'kpis',
+        'links',
+        'reconcile-summary',
+        'reconcile-cashbook',
+        'account-branches',
+        'sync-status',
+        'config-status',
+        'reconcile-help',
+        'reconcile-remaining',
+        'voucher'
+    ])
+        bankEl(id).replaceChildren();
+    for (const id of ['account-modal', 'reconcile-modal']) {
+        const modal = bankEl(id);
+        modal.classList.add('hidden');
+        modal.querySelectorAll('input').forEach((input) => (input.value = ''));
+        clearModalSnapshot(modal.id);
+    }
+    bankEl('config').reset();
+    bankEl('account-filter').replaceChildren(new Option('Tất cả tài khoản', ''));
+    resetBankFilters();
+    bankContext = '';
+    bankTab = 'overview';
+}
+function ensureBankContext() {
+    const branch = getCurrentBranch();
+    const context = JSON.stringify([KVStore.user.id, branch]);
+    if (bankContext && context !== bankContext) clearBankData();
+    bankContext = context;
+    return branch;
+}
+async function renderBankWorkspace(offset = 0) {
+    if (!hasPermission('cashbook')) {
+        if (bankContext) clearBankData();
+        return;
+    }
+    const branch = ensureBankContext();
+    const seq = ++bankSequence;
+    clearTimeout(bankTimer);
+    const admin = KVStore.user.role === 'admin';
+    const listing = ['transactions', 'reconcile'].includes(bankTab);
+    const settings = bankTab === 'accounts';
+    document.querySelectorAll('[data-bank-tab]').forEach((btn) => {
+        const current = btn.dataset.bankTab === bankTab;
+        btn.classList.toggle('active', current);
+        btn.setAttribute('aria-pressed', String(current));
+    });
+    bankEl('overview-panel').hidden = bankTab !== 'overview';
+    bankEl('accounts-panel').hidden = !settings;
+    bankEl('transactions-panel').hidden = !listing;
+    bankEl('filters').hidden = settings;
+    bankEl('search').hidden = !listing;
+    bankEl('status-filter').hidden = bankTab !== 'transactions';
+    bankEl('voucher').hidden = !bankVoucher;
+    bankEl('voucher').textContent = bankVoucher ? `Phiếu ${bankVoucher.code} · Xóa lọc` : '';
+    bankEl('config').hidden = !admin;
+    bankEl('add-account').hidden = !admin || !settings;
+    bankEl('sync-btn').hidden = !admin;
+    bankEl('sync-btn').disabled = true;
+    bankEl('sync-status').textContent = 'Đang tải dữ liệu ngân hàng…';
+    bankEl('content').hidden = true;
+    bankState = null;
+    const params = new URLSearchParams({ offset });
+    if (branch !== ALL_BRANCHES)
+        params.set('branch', KVStore.data.branches.find((b) => b.name === branch)?.id || '!');
+    if (!settings) {
+        for (const [key, id] of [
+            ['accountId', 'account-filter'],
+            ['from', 'from'],
+            ['to', 'to'],
+            ['direction', 'direction']
+        ]) {
+            if (bankEl(id).value) params.set(key, bankEl(id).value);
+        }
+    }
+    if (listing) {
+        params.set('status', bankTab === 'reconcile' ? 'pending' : bankEl('status-filter').value);
+        params.set('q', bankEl('search').value.trim());
+        if (bankVoucher) params.set('cashbookId', bankVoucher.id);
+    }
+    try {
+        if (params.get('from') && params.get('to') && params.get('from') > params.get('to'))
+            throw Error('Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.');
+        const [result, config] = await Promise.all([
+            KVStore.request('/api/bank/dashboard?' + params),
+            admin && settings ? KVStore.request('/api/bank/config') : null
+        ]);
+        if (seq !== bankSequence) return;
+        bankState = result;
+        if (config) {
+            const { configured, webhookConfigured } = config.config;
+            bankEl('config-status').textContent =
+                `API Token: ${configured ? 'đã lưu' : 'chưa có'} · Webhook: ${webhookConfigured ? 'đã lưu khóa' : 'chưa có khóa'}`;
+            bankEl('webhook-url').value = location.origin + '/api/sepay/webhook';
+        }
+        const accounts = bankEl('account-filter');
+        const value = settings ? '' : accounts.value;
+        accounts.replaceChildren(
+            new Option('Tất cả tài khoản', ''),
+            ...result.accounts.map((a) => new Option(bankAccountText(a), a.id))
+        );
+        accounts.value = value;
+        bankEl('sync-btn').disabled = bankSyncing || !result.accounts.length;
+        renderBankPanels();
+        bankEl('content').hidden = false;
+    } catch (error) {
+        if (seq === bankSequence)
+            bankEl('sync-status').textContent = `Không tải được sao kê: ${error.message}`;
+    }
+}
+function renderBankPanels() {
+    const { accounts, transactions, totals, syncedAt, offset, limit } = bankState;
+    const selected = bankEl('account-filter').value;
+    const shown = accounts.filter((a) => !selected || selected === a.id);
+    bankEl('shared').hidden = !shown.some((a) => a.branchIds.length > 1);
+    bankEl('sync-status').textContent = syncedAt
+        ? `Cập nhật gần nhất: ${new Date(syncedAt).toLocaleString('vi-VN')}`
+        : 'Chưa nhận dữ liệu từ SePay.';
+    const empty = !accounts.length
+        ? 'Chưa có tài khoản khả dụng cho chi nhánh này.'
+        : bankVoucher
+          ? 'Phiếu chưa có giao dịch liên kết trong phạm vi này.'
+          : 'Không có giao dịch phù hợp.';
+    const accountList = bankEl(bankTab === 'accounts' ? 'accounts-list' : 'balance-list');
+    accountList.replaceChildren();
+    if (!shown.length) accountList.textContent = empty;
+    for (const a of shown) {
+        const row = document.createElement('div');
+        const branches = KVStore.data.branches
+            .filter((b) => a.branchIds.includes(b.id))
+            .map((b) => b.name)
+            .join(', ');
+        row.className = 'bank-line';
+        row.innerHTML = renderHTML`<div>${bankAccountText(a)}<small>${branches}</small></div><div><strong>${a.balance == null ? '—' : bankVnd(a.balance)}</strong><small>${a.balanceAt || 'Chưa có số dư'}</small></div>`;
+        if (bankTab === 'accounts' && KVStore.user.role === 'admin') {
+            const button = document.createElement('button');
+            button.className = 'bank-link';
+            button.textContent = 'Đồng bộ';
+            button.disabled = bankSyncing;
+            button.onclick = () => syncBankTransactions(a.id);
+            row.append(button);
+        }
+        accountList.append(row);
+    }
+    if (bankTab === 'accounts') return;
+    const overview = bankTab === 'overview';
+    const list = bankEl(overview ? 'flow-list' : 'transactions-tbody');
+    list.replaceChildren();
+    if (overview) {
+        bankEl('kpis').innerHTML = renderHTML`
+            <div>Tiền vào<strong class="bank-money-in">${bankVnd(totals.incoming)}</strong></div>
+            <div>Tiền ra<strong class="bank-money-out">${bankVnd(totals.outgoing)}</strong></div>
+            <div>Dòng tiền ròng<strong>${bankVnd(totals.net)}</strong></div>
+            <button type="button" onclick="switchBankTab('reconcile')">Cần đối soát<strong>${totals.unmatched} giao dịch</strong></button>`;
+        if (!transactions.length) list.textContent = empty;
+    } else {
+        bankEl('list-title').textContent =
+            bankTab === 'reconcile' ? 'Giao dịch cần đối soát' : 'Sao kê ngân hàng';
+        if (!transactions.length)
+            list.innerHTML = renderHTML`<tr><td colspan="5">${empty}</td></tr>`;
+        bankEl('count').textContent = totals.count
+            ? `${offset + 1}–${offset + transactions.length} / ${totals.count} giao dịch`
+            : '0 giao dịch';
+        bankEl('prev').disabled = !offset;
+        bankEl('next').disabled = offset + limit >= totals.count;
+        bankEl('prev').onclick = () => renderBankWorkspace(offset - limit);
+        bankEl('next').onclick = () => renderBankWorkspace(offset + limit);
+    }
+    for (const tx of overview ? transactions.slice(0, 8) : transactions) {
+        const row = document.createElement(overview ? 'button' : 'tr');
+        const label = tx.content || tx.description || 'Không có nội dung';
+        const money = renderHTML`<strong class="bank-money-${tx.transferType}">${tx.transferType === 'in' ? '+' : '−'}${bankVnd(tx.amount)}</strong>`;
+        const status = renderHTML`<span class="bank-status ${tx.status}">${bankLabels[tx.status]}</span>`;
+        if (overview) {
+            row.className = 'bank-line';
+            row.innerHTML = renderHTML`<span>${label}<small>${tx.transactionDate} · ${bankAccountText(tx)}</small></span><span>${money}${status}</span>`;
+        } else {
+            row.innerHTML = renderHTML`<td>${tx.transactionDate}<small>${bankAccountText(tx)}</small></td>
+                <td>${label}<small>${tx.referenceCode || tx.providerId}</small></td>
+                <td>${money}<small>${tx.status === 'ignored' ? '' : `Còn ${bankVnd(tx.remainingAmount)}`}</small></td>
+                <td>${status}<small>${tx.status === 'ignored' ? tx.ignoredReason : `Đã gắn ${bankVnd(tx.allocatedAmount)}`}</small></td>
+                <td><button class="bank-link" type="button">${['matched', 'ignored'].includes(tx.status) ? 'Chi tiết' : 'Đối soát'}</button></td>`;
+        }
+        (overview ? row : row.querySelector('button')).onclick = () =>
+            openBankReconcileModal(tx.id);
+        list.append(row);
+    }
+}
+function bankPost(path, payload) {
+    return KVStore.request(`/api/bank/${path}`, { method: 'POST', body: JSON.stringify(payload) });
+}
+async function saveBankConfig() {
+    const form = bankEl('config');
+    const button = form.querySelector('button');
+    if (button.disabled || KVStore.user?.role !== 'admin') return;
+    const apiToken = bankEl('sepay-token').value.trim();
+    const webhookSecret = bankEl('sepay-secret').value.trim();
+    if (!apiToken && !webhookSecret)
+        return showToast('Nhập API Token hoặc API Key webhook.', 'warning');
+    button.disabled = true;
+    try {
+        await bankPost('config', { apiToken, webhookSecret });
+        form.reset();
+        showToast('Đã lưu cấu hình SePay.', 'success');
+        await renderBankWorkspace();
+    } catch (error) {
+        bankEl('config-status').textContent = error.message;
+    } finally {
+        button.disabled = false;
+    }
+}
+async function syncBankTransactions(accountId = bankEl('account-filter').value) {
+    if (bankSyncing || !bankState || KVStore.user?.role !== 'admin') return;
+    const targets = bankState.accounts.filter((a) => !accountId || a.id === accountId);
+    const context = bankContext;
+    const failures = [];
+    let added = 0;
+    bankSyncing = true;
+    bankEl('sync-btn').disabled = true;
+    try {
+        for (const account of targets) {
+            if (context !== bankContext) return;
+            bankEl('sync-status').textContent = `Đang đồng bộ ${bankAccountText(account)}…`;
+            try {
+                const { result } = await bankPost('sync', { accountId: account.id });
+                added += result.added;
+            } catch (error) {
+                failures.push(`${bankAccountText(account)}: ${error.message}`);
+            }
+        }
+    } finally {
+        bankSyncing = false;
+        if (context === bankContext) {
+            await renderBankWorkspace();
+            if (failures.length) bankEl('sync-status').textContent = failures.join(' · ');
+            showToast(
+                `Đã thêm ${added} giao dịch. ${failures.length ? `${failures.length} tài khoản chưa đồng bộ được.` : ''}`,
+                failures.length ? 'warning' : 'success'
+            );
+        }
+    }
+}
+function openBankAccountForm() {
+    if (KVStore.user?.role !== 'admin') return;
+    const modal = bankEl('account-modal');
+    modal.querySelectorAll('input:not([type=checkbox])').forEach((input) => (input.value = ''));
+    const box = bankEl('account-branches');
+    box.replaceChildren();
+    for (const branch of KVStore.data.branches) {
+        const label = document.createElement('label');
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.value = branch.id;
+        input.checked = branch.name === getCurrentBranch();
+        label.append(input, ' ', branch.name);
+        box.append(label);
+    }
+    modal.classList.remove('hidden');
+    captureModalSnapshot(modal.id);
+    bankEl('account-label').focus();
+}
+function closeBankAccountForm() {
+    return closeModalWithCheck('bank-account-modal');
+}
+async function saveBankAccount() {
+    const modal = bankEl('account-modal');
+    if (isModalSubmitting(modal.id)) return;
+    const branchIds = [...bankEl('account-branches').querySelectorAll('input:checked')].map(
+        (e) => e.value
+    );
+    setModalSubmitting(modal.id, true);
+    try {
+        await bankPost('accounts', {
+            label: bankEl('account-label').value,
+            accountNumber: bankEl('account-number').value,
+            bankName: bankEl('account-bank').value,
+            providerAccountId: bankEl('account-provider-id').value,
+            branchIds
+        });
+        clearModalSnapshot(modal.id);
+        modal.classList.add('hidden');
+        showToast('Đã thêm tài khoản ngân hàng.', 'success');
+        await renderBankWorkspace();
+    } catch (error) {
+        showToast(error.message, 'error');
+    } finally {
+        setModalSubmitting(modal.id, false);
+    }
+}
+
+function closeBankReconcileModal() {
+    return closeModalWithCheck('bank-reconcile-modal');
+}
+async function openBankReconcileModal(transactionId) {
+    const modal = bankEl('reconcile-modal');
+    if (isModalSubmitting(modal.id) || !hasPermission('cashbook')) return;
+    const pending = {};
+    bankDetail = pending;
+    bankEl('reconcile-summary').textContent = 'Đang tải giao dịch…';
+    bankEl('links').replaceChildren();
+    bankEl('reconcile-remaining').textContent = '';
+    bankEl('reconcile-error').textContent = '';
+    bankEl('reconcile-help').textContent = '';
+    bankEl('find').value = bankEl('reconcile-amount').value = '';
+    bankEl('reconcile-cashbook').replaceChildren();
+    bankEl('match-fields').hidden =
+        bankEl('ignore').hidden =
+        bankEl('reconcile-submit').hidden =
+            true;
+    bankEl('reconcile-submit').disabled = true;
+    modal.classList.remove('hidden');
+    modal.querySelector('button').focus();
+    try {
+        const detail = await KVStore.request(
+            '/api/bank/reconcile-options?' + new URLSearchParams({ transactionId })
+        );
+        if (bankDetail !== pending || modal.classList.contains('hidden')) return;
+        const { transaction: tx, links, options } = detail;
+        bankDetail = detail;
+        const ignored = tx.status === 'ignored';
+        const open = !ignored && tx.remainingAmount > 0;
+        bankEl('reconcile-summary').textContent = [
+            `${tx.transferType === 'in' ? 'Tiền vào' : 'Tiền ra'}: ${bankVnd(tx.amount)} · ${bankLabels[tx.status]}`,
+            `${bankAccountText(tx)} · ${tx.transactionDate}`,
+            `${tx.referenceCode || tx.providerId} · ${tx.content || tx.description || 'Không có nội dung'}`,
+            ignored ? `Lý do: ${tx.ignoredReason}` : ''
+        ]
+            .filter(Boolean)
+            .join('\n');
+        for (const link of links) {
+            const line = document.createElement('div');
+            line.className = 'bank-line';
+            line.innerHTML = renderHTML`<span>${link.code || link.cashbookId} · ${link.branch}<small>${link.createdBy} · ${new Date(link.createdAt).toLocaleString('vi-VN')}</small></span><strong>${bankVnd(link.amount)}</strong><button type="button" class="bank-link">Gỡ liên kết</button>`;
+            line.querySelector('button').onclick = () => confirmBankReview('unlink', link);
+            bankEl('links').append(line);
+        }
+        bankEl('reconcile-remaining').textContent = ignored
+            ? ''
+            : `Đã gắn ${bankVnd(tx.allocatedAmount)} · Còn lại ${bankVnd(tx.remainingAmount)}`;
+        const ignore = bankEl('ignore');
+        ignore.hidden = !ignored && tx.status !== 'unmatched';
+        ignore.textContent = ignored ? 'Khôi phục' : 'Bỏ qua';
+        ignore.onclick = () => confirmBankReview(ignored ? 'restore' : 'ignore');
+        bankEl('match-fields').hidden = bankEl('reconcile-submit').hidden =
+            !open || !options.length;
+        if (open && options.length) filterBankOptions();
+        else if (open)
+            bankEl('reconcile-help').textContent =
+                `Chưa có phiếu ${tx.transferType === 'in' ? 'thu' : 'chi'} chuyển khoản còn tiền để gắn. Kiểm tra Sổ quỹ, sau đó mở lại giao dịch.`;
+        captureModalSnapshot(modal.id);
+    } catch (error) {
+        if (bankDetail !== pending) return;
+        bankEl('reconcile-summary').textContent = '';
+        bankEl('reconcile-error').textContent = error.message;
+    }
+}
+function filterBankOptions() {
+    if (!bankDetail?.options) return;
+    const q = foldText(bankEl('find').value.trim());
+    const select = bankEl('reconcile-cashbook');
+    const options = bankDetail.options.filter(
+        (v) =>
+            !q || foldText([v.code, v.person, v.note, v.category, v.branch].join(' ')).includes(q)
+    );
+    select.replaceChildren(new Option(options.length ? 'Chọn phiếu' : 'Không tìm thấy phiếu', ''));
+    for (const v of options)
+        select.add(
+            new Option(
+                `${v.code} · ${bankVnd(v.availableAmount)} · ${v.person || v.category} · ${v.time} · ${v.branch}`,
+                v.id
+            )
+        );
+    chooseBankVoucher();
+}
+function selectedBankVoucher() {
+    const id = bankEl('reconcile-cashbook').value;
+    return bankDetail?.options?.find((v) => v.id === id);
+}
+function chooseBankVoucher() {
+    const voucher = selectedBankVoucher();
+    bankEl('reconcile-amount').value = voucher
+        ? formatVND(Math.min(voucher.availableAmount, bankDetail.transaction.remainingAmount))
+        : '';
+    checkBankAllocation();
+}
+function checkBankAllocation() {
+    const v = selectedBankVoucher();
+    const amount = positiveVnd(bankEl('reconcile-amount').value);
+    const max = v ? Math.min(v.availableAmount, bankDetail.transaction.remainingAmount) : 0;
+    const valid = amount !== null && amount > 0 && amount <= max;
+    bankEl('reconcile-submit').disabled = !valid || isModalSubmitting('bank-reconcile-modal');
+    bankEl('reconcile-help').textContent = !v
+        ? 'Chỉ hiện phiếu chuyển khoản cùng chiều, thuộc chi nhánh của tài khoản. Gắn phiếu không ghi thêm thu, chi.'
+        : !valid
+          ? `Nhập số tiền từ 1 đ đến ${bankVnd(max)}.`
+          : `${v.code} · ${v.branch} · ${v.category} · ${v.person || ''} · ${v.time || ''}. Sau khi gắn, giao dịch còn ${bankVnd(bankDetail.transaction.remainingAmount - amount)}, phiếu còn ${bankVnd(v.availableAmount - amount)}.`;
+    return valid ? { cashbookId: v.id, amount } : null;
+}
+async function submitBankAllocation() {
+    const payload = checkBankAllocation();
+    if (payload) await postBankReview('allocate', payload);
+}
+async function confirmBankReview(action, link) {
+    const detail = bankDetail;
+    if (!detail?.transaction || isModalSubmitting('bank-reconcile-modal')) return;
+    const result = await askAction({
+        title:
+            action === 'unlink'
+                ? `Gỡ ${bankVnd(link.amount)} khỏi ${link.code || link.cashbookId}?`
+                : action === 'ignore'
+                  ? 'Bỏ qua giao dịch này?'
+                  : 'Đưa giao dịch về danh sách cần đối soát?',
+        message: 'Thao tác này không thay đổi số tiền trong Sổ quỹ hoặc sao kê.',
+        inputLabel: action === 'ignore' ? 'Lý do bỏ qua' : undefined,
+        validate: (text) =>
+            action === 'ignore' && (!text || text.length > 300)
+                ? 'Nhập lý do từ 1 đến 300 ký tự.'
+                : ''
+    });
+    if (result && bankDetail === detail)
+        await postBankReview('review', { action, linkId: link?.id, reason: result.value });
+}
+async function postBankReview(path, payload) {
+    const detail = bankDetail;
+    const modal = bankEl('reconcile-modal');
+    if (!detail?.transaction || modal.classList.contains('hidden') || isModalSubmitting(modal.id))
+        return;
+    setModalSubmitting(modal.id, true);
+    const controls = [...modal.querySelectorAll('input,select,button')].filter(
+        (el) => !el.disabled
+    );
+    controls.forEach((el) => (el.disabled = true));
+    let response;
+    try {
+        response = await bankPost(path, {
+            transactionId: detail.transaction.id,
+            version: detail.transaction.version,
+            ...payload
+        });
+    } catch (error) {
+        if (detail === bankDetail)
+            bankEl('reconcile-error').textContent = error.status
+                ? error.message
+                : 'Chưa xác nhận được kết quả. Mở lại giao dịch để kiểm tra trước khi thử lại.';
+        return;
+    } finally {
+        controls.forEach((el) => (el.disabled = false));
+        setModalSubmitting(modal.id, false);
+    }
+    if (detail !== bankDetail) return;
+    const more = path === 'allocate' && response.result.remaining > 0;
+    showToast(
+        more ? `Đã gắn phiếu. Còn ${bankVnd(response.result.remaining)}.` : 'Đã cập nhật đối soát.',
+        'success'
+    );
+    if (more) await openBankReconcileModal(detail.transaction.id);
+    else await closeModalWithCheck(modal.id, true);
+    await renderBankWorkspace(bankState?.offset || 0);
 }
 
 // --- TẠO PHIẾU THU (RECEIPT) ---
@@ -21041,6 +21561,7 @@ function showLoginScreen(show) {
     const pos = document.getElementById('pos-layout');
     if (!el) return;
     if (show) {
+        if (bankContext) clearBankData();
         el.classList.remove('hidden');
         if (mgmt) mgmt.classList.add('hidden');
         if (pos) pos.classList.add('hidden');
@@ -21254,6 +21775,8 @@ function applyUserPermissionsToUI() {
 
     const navCashbook = document.getElementById('nav-cashbook');
     if (navCashbook) navCashbook.style.display = hasPermission('cashbook') ? '' : 'none';
+    const navBank = document.getElementById('nav-bank');
+    if (navBank) navBank.style.display = hasPermission('cashbook') ? '' : 'none';
 
     const navReports = document.getElementById('nav-reports');
     if (navReports) navReports.style.display = hasPermission('reports') ? '' : 'none';
