@@ -58,6 +58,31 @@ test('migration 8 upgrades a v7 catalog without losing its rows', () => {
     }
 });
 
+test('migration 20 pins only valid existing single-branch keys to a branch ID', () => {
+    const { applyMigrations } = require('../migrations');
+    const database = new DatabaseSync(':memory:');
+    try {
+        database.exec(`
+            CREATE TABLE branches(id TEXT PRIMARY KEY, name TEXT);
+            INSERT INTO branches VALUES ('A','Hà Nội'),('B','HCM');
+            CREATE TABLE api_tokens(id TEXT PRIMARY KEY, branch TEXT NOT NULL);
+            INSERT INTO api_tokens VALUES ('ok','Hà Nội'),('empty',''),('legacy','ALL'),('missing','Kho cũ');
+            CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, name TEXT, appliedAt TEXT);
+            WITH RECURSIVE n(v) AS (SELECT 1 UNION ALL SELECT v+1 FROM n WHERE v<19)
+            INSERT INTO schema_migrations SELECT v,'prior','' FROM n;
+        `);
+        applyMigrations(database, { entityTables: [] });
+        database.exec("UPDATE branches SET name='Hà Nội 1' WHERE id='A'");
+        applyMigrations(database, { entityTables: [] });
+        for (const row of database.prepare('SELECT * FROM api_tokens').all()) {
+            assert.equal(row.allBranches, 0);
+            assert.equal(row.branchIds, row.id === 'ok' ? '["A"]' : null);
+        }
+    } finally {
+        database.close();
+    }
+});
+
 test('legacy schema upgrade backs up original data and preserves empty catalog and login', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'minikiot-upgrade-'));
     const filename = path.join(dir, 'legacy.db');

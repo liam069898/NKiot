@@ -161,6 +161,216 @@ function setValue(w, id, value) {
 function cart(w) {
     w.eval('addPosCartItem(KVStore.data.products[0])');
 }
+test('product details edit one previously imported IMEI; reload and sell at its saved price', async () => {
+    const b = browser();
+    const { w } = b;
+    const doc = w.document;
+    try {
+        await login(b);
+        await w.eval(`KVStore.command('import', {
+            branch:'Kalo HCM', supplierCode:'S', paid:0, paymentMethod:'cash',
+            items:[{ code:'P', qty:2, price:50000, hasImei:true, imeis:['OLD-1','OLD-2'],
+                imeiDetails:{'OLD-2':{condition:'good',conditionDetail:'Pin 97%'}} }]
+        })`);
+        const before = db.getAllData();
+        w.switchView('products');
+        setValue(w, 'product-search-input', 'old-2');
+        w.renderProducts();
+        doc.querySelector('#products-tbody .prod-detail-btn').click();
+        doc.querySelector('[data-imei="OLD-2"]').click();
+        doc.getElementById('prod-detail-edit-imei').click();
+        const input = doc.querySelector('#prod-imeis-list [data-imei-sale-price]');
+        assert.equal(input.dataset.imeiSalePrice, 'OLD-2');
+        assert.equal(input.readOnly, false);
+        assert.equal(doc.activeElement, input);
+        const press = () =>
+            input.dispatchEvent(new w.MouseEvent('mousedown', { button: 0, cancelable: true }));
+        assert.equal(press(), false, 'first click must not collapse the autofocus selection');
+        input.click();
+        assert.equal(input.selectionStart, 0);
+        assert.equal(input.selectionEnd, input.value.length);
+        assert.equal(press(), true, 'subsequent clicks allow positioning the caret');
+        input.setSelectionRange(2, 2);
+        input.click();
+        assert.equal(input.selectionStart, 2);
+        input.value = '145.000';
+        input.dispatchEvent(new w.Event('input'));
+        await w.saveImeiDraft();
+        const after = db.getAllData();
+        assert.equal(after.products[0].imeiDetails['OLD-2'].salePrice, 145000);
+        const query = '/api/imei-price-history?productId=P&serial=OLD-2';
+        const { history } = await w.eval(`KVStore.request('${query}')`);
+        assert.equal(history.length, 1);
+        assert.equal(history[0].oldPrice, 100000);
+        assert.equal(history[0].newPrice, 145000);
+        assert.equal(history[0].changedBy, 'Admin');
+        assert.ok(Date.parse(history[0].changedAt));
+        assert.equal(after.products[0].imeiDetails['OLD-2'].conditionDetail, 'Pin 97%');
+        assert.equal(after.products[0].imeiDetails['OLD-1']?.salePrice, undefined);
+        assert.equal(after.products[0].price, 100000);
+        assert.equal(after.products[0].costPrice, before.products[0].costPrice);
+        assert.deepEqual(after.products[0].imeis, before.products[0].imeis);
+        assert.deepEqual(after.imports, before.imports);
+        assert.deepEqual(after.cashbook, before.cashbook);
+        await w.closeModalWithCheck('product-imeis-modal');
+        await w.eval('KVStore.fetchFromDatabase()');
+        w.viewProductImeis('P');
+        assert.equal(doc.querySelector('[data-imei-sale-price="OLD-2"]').value, '145.000');
+        await w.closeModalWithCheck('product-imeis-modal');
+        w.switchView('pos');
+        w.eval("addPosCartItem(KVStore.data.products[0], 'OLD-2')");
+        await w.checkoutPos();
+        const invoice = db.getAllData().invoices[0];
+        assert.equal(invoice.total, 145000);
+        assert.deepEqual(invoice.items[0].imeis, ['OLD-2']);
+    } finally {
+        b.close();
+    }
+});
+
+test('device editor blocks partial uploads and retries only the failed file outside the active filter', async () => {
+    const b = browser();
+    const { w } = b;
+    const doc = w.document;
+    try {
+        await login(b);
+        w.viewProductImeis('P', 'S1');
+        doc.querySelector('#prod-imeis-list .device-row').click();
+        const files = doc.querySelector('[data-files]');
+        w.eval(`window.uploads=[];
+            uploadMediaFile=async file=>{
+                window.uploads.push(file.name);
+                if(file.name==='back.jpg' && window.uploads.length===2) throw Error('Mất kết nối');
+                return '/uploads/'+file.name;
+            }`);
+        Object.defineProperty(files, 'files', {
+            value: ['front.jpg', 'back.jpg', 'side.jpg'].map(
+                (name) => new w.File(['test'], name, { type: 'image/jpeg' })
+            )
+        });
+        await files.onchange();
+        const requests = b.bridge.commands.length;
+        assert.equal(doc.getElementById('imei-save').disabled, true);
+        await w.saveImeiDraft();
+        assert.equal(b.bridge.commands.length, requests);
+        setValue(w, 'search-prod-imei', 'S2');
+        w.filterProductImeisList();
+        assert.match(doc.getElementById('imei-price-status').textContent, /S1: 1 tệp tải lỗi/);
+        w.showDeviceError();
+        const retry = doc.querySelector('[data-failed] button');
+        assert.ok(retry);
+        assert.equal(doc.activeElement, retry);
+        await retry.onclick();
+        assert.deepEqual(Array.from(w.uploads), ['front.jpg', 'back.jpg', 'side.jpg', 'back.jpg']);
+        assert.equal(doc.getElementById('imei-save').disabled, false);
+        await w.saveImeiDraft();
+        assert.equal(b.bridge.commands.length, requests + 1);
+        assert.deepEqual(db.getAllData().products[0].imeiDetails.S1.images, [
+            '/uploads/front.jpg',
+            '/uploads/side.jpg',
+            '/uploads/back.jpg'
+        ]);
+    } finally {
+        w.close();
+    }
+});
+
+test('device editor saves multiple serials in one request and keeps internal notes private', async () => {
+    const b = browser();
+    const { w } = b;
+    const doc = w.document;
+    try {
+        const initial = db.getAllData();
+        initial.products[0].imeiDetails = {
+            S1: {
+                description: 'Đủ sạc và hộp',
+                condition: 'good',
+                conditionDetail: 'Pin 95%',
+                internalNote: 'ONLY-IN-STORE'
+            },
+            S2: { conditionDetail: 'Vỏ trầy' }
+        };
+        db.saveAllData(initial);
+        await login(b);
+        await w.eval(`KVStore.command('shareProduct',{productId:'P'})`);
+        w.viewProductImeis('P');
+        const row = (serial) =>
+            doc.querySelector(`[data-imei-sale-price="${serial}"]`).closest('tr');
+        const set = (key, value) => {
+            const el = doc.querySelector(`[data-field="${key}"]`);
+            el.value = value;
+            el.dispatchEvent(new w.Event('input'));
+        };
+        row('S1').click();
+        assert.equal(doc.querySelectorAll('[data-imei-sale-price="S1"]').length, 1);
+        assert.ok(doc.querySelector('#imei-info [data-imei-sale-price="S1"]'));
+        assert.equal(doc.querySelectorAll('#prod-imeis-list tbody tr').length, 3);
+        assert.equal(
+            doc.querySelector('.device-panel [data-field="description"]').value,
+            'Đủ sạc và hộp'
+        );
+        assert.equal(doc.querySelector('.device-panel [data-field="internalNote"]'), null);
+        assert.equal(doc.querySelector('.device-panel [data-field="condition"]'), null);
+        set('videoUrl', 'https://example.com/watch.mp4');
+        const files = doc.querySelector('[data-files]');
+        w.eval('uploadMediaFile = async file => "/uploads/" + file.name');
+        const upload = async (...names) => {
+            const images = names.map((name) => new w.File(['test'], name, { type: 'image/jpeg' }));
+            Object.defineProperty(files, 'files', { value: images, configurable: true });
+            await files.onchange();
+        };
+        await upload('front.jpg', 'back.jpg', 'side.jpg');
+        doc.querySelectorAll('[data-cover]')[1].click();
+        doc.querySelectorAll('[data-replace]')[1].click();
+        await upload('new.jpg');
+        doc.querySelectorAll('.device-gallery [data-delete]')[2].click();
+        doc.querySelector('[data-done]').click();
+        const price = row('S1').querySelector('[data-imei-sale-price]');
+        price.value = '165000';
+        price.dispatchEvent(new w.Event('input'));
+        row('S2').querySelector('[data-description]').click();
+        const description = doc.querySelector('[data-field="description"]');
+        assert.equal(description.value, '');
+        assert.equal(description.placeholder, 'Kiểm định cũ: Vỏ trầy');
+        set('description', 'Vỏ trầy nhẹ');
+        assert.equal(
+            doc.querySelector('[data-serial="S2"] [data-description]').textContent,
+            'Vỏ trầy nhẹ'
+        );
+        setValue(w, 'imei-filter-state', 'dirty');
+        w.filterProductImeisList();
+        assert.equal(doc.querySelectorAll('.device-row').length, 2);
+        assert.equal(doc.getElementById('imei-save').textContent, 'Lưu thay đổi (2)');
+        const requests = b.bridge.commands.length;
+        await w.saveImeiDraft();
+        assert.equal(b.bridge.commands.length, requests + 1);
+        const data = db.getAllData();
+        const { S1, S2, S3 } = data.products[0].imeiDetails;
+        assert.deepEqual(S1.images, ['/uploads/back.jpg', '/uploads/new.jpg']);
+        assert.equal(S1.salePrice, 165000);
+        assert.equal(S1.condition, 'good');
+        assert.equal(S1.conditionDetail, 'Pin 95%');
+        assert.equal(S1.description, 'Đủ sạc và hộp');
+        assert.equal(S1.internalNote, 'ONLY-IN-STORE');
+        assert.equal(S1.videoUrl, 'https://example.com/watch.mp4');
+        assert.equal(S2.conditionDetail, 'Vỏ trầy');
+        assert.equal(S2.description, 'Vỏ trầy nhẹ');
+        assert.equal(S3, undefined);
+        assert.doesNotMatch(JSON.stringify(data.shared_products), /ONLY-IN-STORE/);
+        assert.equal(data.shared_products[0].imeiDetails.S1.description, S1.description);
+        await w.closeModalWithCheck('product-imeis-modal');
+        await w.eval('KVStore.fetchFromDatabase()');
+        w.eval(`addPosCartItem(KVStore.data.products[0]);openPosImeiSelector('P')`);
+        assert.match(doc.getElementById('pos-imei-list-container').textContent, /Đủ sạc và hộp/);
+        assert.doesNotMatch(
+            doc.getElementById('pos-imei-list-container').textContent,
+            /ONLY-IN-STORE/
+        );
+    } finally {
+        b.close();
+    }
+});
+
 test('real login -> POS -> discounted credit return persists correct inventory, money and serials', async () => {
     const b = browser();
     try {

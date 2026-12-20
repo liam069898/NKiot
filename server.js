@@ -1,4 +1,7 @@
 'use strict';
+// Giờ chứng từ (`time`, ghi bù giờ, báo cáo theo ngày) tính theo giờ máy chủ. Mặc định giờ Việt
+// Nam để máy chủ đặt UTC (VPS/container) không lệch 7 tiếng; đặt TZ riêng nếu cần múi giờ khác.
+if (require.main === module) process.env.TZ ??= 'Asia/Ho_Chi_Minh';
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -196,6 +199,10 @@ async function handler(req, res) {
                 return json(res, 405, { success: false, error: 'Method not allowed' }, corsHeaders);
             }
             const openApi = require('./open-api-service');
+            if (url.pathname === '/api/v1/open/branches') {
+                const { tokenRecord } = openApi.authenticateOpenRequest(req);
+                return json(res, 200, { success: true, data: tokenRecord.branches }, corsHeaders);
+            }
             const mediaMatch = /^\/api\/v1\/open\/media\/([a-f0-9]{64})$/.exec(url.pathname);
             if (mediaMatch) {
                 const { tokenRecord } = openApi.authenticateOpenRequest(req);
@@ -294,7 +301,11 @@ async function handler(req, res) {
                     );
                 }
                 const { tokenRecord } = openApi.authenticateOpenRequest(req);
-                const result = openApi.getOpenProductByCode(tokenRecord, codeParam);
+                const result = openApi.getOpenProductByCode(
+                    tokenRecord,
+                    codeParam,
+                    url.searchParams
+                );
                 return json(res, 200, result, corsHeaders);
             }
 
@@ -468,6 +479,14 @@ async function handler(req, res) {
                 );
             if (url.pathname === '/api/data' && req.method === 'GET')
                 return json(res, 200, { ...view(user), csrfToken });
+            if (url.pathname === '/api/imei-price-history' && req.method === 'GET') {
+                const history = application.imeiPriceHistory(
+                    user,
+                    url.searchParams.get('productId'),
+                    url.searchParams.get('serial')
+                );
+                return json(res, 200, { success: true, history });
+            }
             if (url.pathname.startsWith('/api/requests/') && req.method === 'GET') {
                 const requestId = url.pathname.slice('/api/requests/'.length);
                 const record = db

@@ -164,6 +164,8 @@ before(async () => {
                 'OMEGA-SN-111111': {
                     condition: 'like_new',
                     conditionDetail: 'Máy 111111 đẹp 99%, đủ hộp sổ thẻ',
+                    description: 'Đủ dây và sạc chính hãng',
+                    internalNote: 'PRIVATE-CATALOG-NOTE',
                     images: ['/uploads/omega-imei1-front.jpg', '/uploads/omega-imei1-back.jpg']
                 },
                 'OMEGA-SN-222222': {
@@ -400,6 +402,8 @@ test('multi-IMEI product allows selecting individual IMEIs onto catalog with IME
         '/uploads/omega-imei1-back.jpg'
     ]);
     assert.equal(singleCat.items[0].condition, 'like_new');
+    assert.equal(singleCat.items[0].description, 'Đủ dây và sạc chính hãng');
+    assert.doesNotMatch(JSON.stringify(singleCat), /PRIVATE-CATALOG-NOTE/);
     assert.equal(singleCat.items[0].conditionDetail, 'Máy 111111 đẹp 99%, đủ hộp sổ thẻ');
 
     // Trang public hiển thị đúng thông tin và bộ ảnh của IMEI 111111, không lộ ảnh của IMEI 222222
@@ -407,6 +411,8 @@ test('multi-IMEI product allows selecting individual IMEIs onto catalog with IME
     assert.equal(pubHtmlRes.status, 200);
     const pubHtml = pubHtmlRes.body.toString('utf8');
     assert.ok(pubHtml.includes('Máy ***111111'));
+    assert.ok(pubHtml.includes('Đủ dây và sạc chính hãng'));
+    assert.doesNotMatch(pubHtml, /PRIVATE-CATALOG-NOTE/);
     assert.ok(pubHtml.includes('Máy 111111 đẹp 99%, đủ hộp sổ thẻ'));
     assert.ok(!pubHtml.includes('Máy 222222'));
 

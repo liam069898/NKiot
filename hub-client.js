@@ -66,11 +66,7 @@ function localCatalog(data = db.readSnapshot()) {
             condition: sp.condition || 'new',
             conditionDetail: sp.conditionDetail || '',
             description: sp.description || '',
-            imeiDetails: Object.fromEntries(
-                (sp.imeis || [])
-                    .filter((serial) => Object.hasOwn(sp.imeiDetails || {}, serial))
-                    .map((serial) => [serial, sp.imeiDetails[serial]])
-            ),
+            imeiDetails: require('./media-validation').sharedDeviceDetails(sp),
             imeis: Array.isArray(sp.imeis) ? sp.imeis : []
         }));
 }

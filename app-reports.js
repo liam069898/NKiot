@@ -483,7 +483,7 @@ function exportCurrentReport() {
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
 
-    showToast('Đã xuất báo cáo ra file Excel (.csv) thành công!', 'success');
+    showToast('Đã xuất báo cáo dạng CSV.', 'success');
 }
 
 function printCurrentReport() {
@@ -538,7 +538,9 @@ const NON_OPERATING_CHI_CATEGORIES = new Set([
     'Chi trả nợ NCC',
     'Trả hàng bán',
     'Hủy hóa đơn',
-    'Hoàn phí giao hàng'
+    'Hoàn phí giao hàng',
+    'Chi bù đổi hàng NCC',
+    'Hoàn tiền đổi hàng'
 ]);
 
 function isOperatingExpenseChi(entry) {
@@ -683,7 +685,13 @@ function renderReports() {
             const bStock = Number(p.stock) || 0;
             item.stock += bStock;
             item.costValue += bStock * (Number(p.costPrice) || 0);
-            item.retailValue += bStock * (Number(p.price) || 0);
+            item.retailValue += p.hasImei
+                ? (p.imeis || []).reduce(
+                      (sum, serial) =>
+                          sum + (Number(p.imeiDetails?.[serial]?.salePrice ?? p.price) || 0),
+                      0
+                  )
+                : bStock * (Number(p.price) || 0);
             item.minStock = Math.max(item.minStock, Number(p.minStock) || 0);
             if (Array.isArray(p.imeis)) {
                 item.imeis.push(...p.imeis);
@@ -1103,7 +1111,7 @@ function renderProductsReportTab(
                     };
                 const p = prodMap[it.code];
                 p.qty -= it.qty;
-                p.revenue -= it.total;
+                p.revenue -= it.total ?? it.qty * it.price;
                 p.totalCost -= (it.costPrice ?? 0) * it.qty;
                 p.unknownCost ||= it.costPrice == null;
             })
@@ -1814,7 +1822,15 @@ function renderInventoryReportTab(data, currentBranch, branchProducts, dateFilte
 
     const totalStockQty = products.reduce((a, b) => a + (b.stock || 0), 0);
     const costValue = (p) => p.costValue ?? (p.stock || 0) * (p.costPrice || 0);
-    const retailValue = (p) => p.retailValue ?? (p.stock || 0) * (p.price || 0);
+    const retailValue = (p) =>
+        p.retailValue ??
+        (p.hasImei
+            ? (p.imeis || []).reduce(
+                  (sum, serial) =>
+                      sum + (Number(p.imeiDetails?.[serial]?.salePrice ?? p.price) || 0),
+                  0
+              )
+            : (p.stock || 0) * (p.price || 0));
     const totalCostVal = products.reduce((sum, p) => sum + costValue(p), 0);
     const totalRetailVal = products.reduce((sum, p) => sum + retailValue(p), 0);
     const potentialProfit = Math.max(0, totalRetailVal - totalCostVal);

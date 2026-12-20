@@ -111,6 +111,8 @@ before(async () => {
                 'SN-SEIKO-999999': {
                     condition: 'new',
                     conditionDetail: 'Hàng new seal',
+                    description: 'Có hộp và sổ bảo hành',
+                    internalNote: 'PRIVATE-UNIT-NOTE',
                     images: ['/uploads/imei-sn1-pic.jpg']
                 }
             }
@@ -163,7 +165,11 @@ test('external clients read products and unit media with a revocable branch toke
         assert.equal(product.price, 6500000);
         assert.equal(product.units.length, 1);
         const unit = product.units[0];
-        assert.doesNotMatch(JSON.stringify(result.body), /SN-SEIKO-999999|costPrice|nk_live_/);
+        assert.equal(unit.description, 'Có hộp và sổ bảo hành');
+        assert.doesNotMatch(
+            JSON.stringify(result.body),
+            /SN-SEIKO-999999|costPrice|nk_live_|PRIVATE-UNIT-NOTE/
+        );
         const media = await apiRequest(unit.images[0], { headers });
         assert.equal(media.status, 200);
         assert.equal(media.headers.get('content-type'), 'image/jpeg');
@@ -263,6 +269,139 @@ test('admin creates, lists, revokes and deletes API tokens with permission guard
         csrf: admin.csrf
     });
     assert.equal(deleteRes.status, 200);
+});
+
+test('selected and dynamic branch keys group SKUs and scope product details and images', async () => {
+    const admin = await loginAs('admin', 'Admin-pass-123');
+    const original = db.getAllData();
+    const data = structuredClone(original);
+    const issue = async (scope) => {
+        const reply = await apiRequest('/api/tokens', {
+            method: 'POST',
+            ...admin,
+            body: { name: 'Branch test', ...scope }
+        });
+        assert.equal(reply.status, 201);
+        return reply.body.token;
+    };
+    const get = (key, path) =>
+        apiRequest('/api/v1/open/' + path, { headers: { Authorization: `Bearer ${key.token}` } });
+    const fixed = await issue({ branchIds: ['B1', 'B2'] });
+    const all = await issue({ allBranches: true });
+    const single = await issue({ branchIds: ['B2'] });
+    try {
+        const watch = data.products[0];
+        const strap = data.products[1];
+        data.branches.push({ id: 'B3', name: 'Kho mới', code: 'CN03' });
+        data.products.push(
+            {
+                ...watch,
+                id: 'P2',
+                branch: 'Kho Phụ',
+                stock: 1,
+                imeis: ['B2-1234'],
+                images: [],
+                imeiDetails: { 'B2-1234': { salePrice: 4500000, description: 'Máy kho phụ' } }
+            },
+            {
+                ...strap,
+                id: 'P3',
+                branch: 'Kho mới',
+                code: 'ONLY_NEW',
+                images: ['/uploads/private.jpg']
+            },
+            { ...strap, id: 'P4', branch: 'Kho Phụ', price: 620000 }
+        );
+        db.saveAllData(data);
+        const scopes = await apiRequest('/api/tokens', admin);
+        assert.equal(scopes.body.tokens.find((k) => k.id === all.id).allBranches, true);
+        assert.deepEqual(
+            scopes.body.tokens.find((k) => k.id === fixed.id).branches.map((b) => b.id),
+            ['B1', 'B2']
+        );
+        assert.deepEqual(
+            (await get(fixed, 'branches')).body.data.map((b) => b.code),
+            ['CN01', 'CN02']
+        );
+        assert.deepEqual(
+            (await get(all, 'branches')).body.data.map((b) => b.code),
+            ['CN01', 'CN02', 'CN03']
+        );
+        const list = (await get(fixed, 'products?limit=1')).body;
+        assert.equal(list.total, 2);
+        assert.equal(list.hasMore, true);
+        const grouped = list.data[0];
+        assert.equal(grouped.code, watch.code);
+        assert.deepEqual([grouped.minPrice, grouped.maxPrice], [4500000, 6500000]);
+        assert.equal(grouped.units.length, 2);
+        assert.equal(grouped.units.find((u) => u.branchId === 'B2').description, 'Máy kho phụ');
+        assert.doesNotMatch(
+            JSON.stringify(list),
+            /PRIVATE-UNIT-NOTE|B2-1234|SN-SEIKO-999999|costPrice/
+        );
+        assert.deepEqual((await get(fixed, 'products/DH_SEIKO')).body.data, grouped);
+        const byPrice = (await get(fixed, 'products?min_price=4000000&max_price=5000000')).body;
+        assert.equal(byPrice.total, 1);
+        assert.equal(byPrice.data[0].price, 4500000);
+        assert.deepEqual(
+            byPrice.data[0].units.map((unit) => unit.branchCode),
+            ['CN02']
+        );
+        const second = (await get(fixed, 'products?limit=1&page=2')).body;
+        assert.equal(second.hasMore, false);
+        assert.deepEqual(second.data[0].branches.map((b) => b.price).sort(), [550000, 620000]);
+        assert.equal((await get(fixed, 'products/DH_SEIKO?branch=CN02')).body.data.units.length, 1);
+        assert.equal((await get(fixed, 'products?branchId=B2')).body.total, 2);
+        assert.equal((await get(fixed, 'products?branch=CN03')).status, 403);
+        assert.equal((await get(fixed, 'products/ONLY_NEW')).status, 404);
+        assert.equal((await get(fixed, 'products/ONLY_NEW?branchId=B3')).status, 403);
+        const newProduct = (await get(all, 'products/ONLY_NEW')).body.data;
+        assert.equal((await get(all, newProduct.images[0].split('/open/')[1])).status, 200);
+        assert.equal((await get(fixed, newProduct.images[0].split('/open/')[1])).status, 404);
+        assert.equal((await get(single, 'products/DH_SEIKO')).body.data.units.length, 1);
+        assert.equal((await get(single, 'products?branch=CN01')).status, 403);
+        data.branches[1].name = 'Kho đổi tên';
+        for (const p of data.products) if (p.branch === 'Kho Phụ') p.branch = 'Kho đổi tên';
+        db.saveAllData(data);
+        assert.equal((await get(single, 'branches')).body.data[0].name, 'Kho đổi tên');
+        assert.equal((await get(fixed, 'products/DH_SEIKO')).body.data.units.length, 2);
+        await apiRequest(`/api/tokens/${all.id}/revoke`, { ...admin, method: 'POST', body: {} });
+        assert.equal((await get(all, 'branches')).status, 401);
+    } finally {
+        db.saveAllData(original);
+        for (const key of [fixed, all, single])
+            await apiRequest(`/api/tokens/${key.id}`, { ...admin, method: 'DELETE' });
+    }
+});
+
+test('creation rejects empty, ambiguous, unknown and duplicate branch grants', async () => {
+    const admin = await loginAs('admin', 'Admin-pass-123');
+    for (const scope of [
+        { branchIds: [] },
+        { branchIds: ['B1', 'B1'] },
+        { branchIds: ['B1', 'missing'] },
+        { allBranches: 'true' },
+        { allBranches: true, branchIds: ['B1'] },
+        { branch: 'ALL' }
+    ]) {
+        const result = await apiRequest('/api/tokens', {
+            method: 'POST',
+            ...admin,
+            body: { name: 'Invalid', ...scope }
+        });
+        assert.equal(result.status, 400);
+    }
+    const staff = await loginAs('staff', 'Staff-pass-123');
+    assert.equal(
+        (
+            await apiRequest('/api/tokens', {
+                method: 'POST',
+                ...staff,
+                body: { name: 'Invalid', allBranches: true }
+            })
+        ).status,
+        403
+    );
 });
 
 test('open API sanitizes products and media, supports CORS and Bearer auth, rejects query tokens', async () => {

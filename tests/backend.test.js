@@ -147,6 +147,344 @@ test('POS accepts an authorized custom sale price while retaining list-price val
     assert.equal(invoice.items[0].price, 100000);
     assert.equal(invoice.total, 100000);
 });
+test('IMEI sale uses per-serial salePrice and snapshots both prices', () => {
+    const data = db.getAllData();
+    data.products[0].imeiDetails = {
+        I1: { salePrice: 120000 },
+        I2: { salePrice: 150000 },
+        I3: { salePrice: 180000 }
+    };
+    db.saveAllData(data);
+    const invoice = sell({
+        items: [{ code: 'SP', qty: 2, imeis: ['I1', 'I2'] }],
+        given: 270000
+    });
+    assert.equal(invoice.total, 270000);
+    assert.deepEqual(invoice.items[0].imeis, ['I1', 'I2']);
+    assert.deepEqual(invoice.items[0].imeiPrices, { I1: 120000, I2: 150000 });
+    assert.equal(invoice.items[0].price, 135000);
+});
+test('returning one IMEI from a mixed-price line refunds that serial price exactly', () => {
+    const data = db.getAllData();
+    data.products[0].imeiDetails = {
+        I1: { salePrice: 120000 },
+        I2: { salePrice: 150000 },
+        I3: { salePrice: 180000 }
+    };
+    db.saveAllData(data);
+    const invoice = sell({
+        items: [{ code: 'SP', qty: 2, imeis: ['I1', 'I2'] }],
+        given: 270000
+    });
+    const ret = command('return', {
+        invoiceId: invoice.id,
+        items: [{ code: 'SP', qty: 1, imeis: ['I1'] }],
+        refundMethod: 'cash'
+    }).result;
+    assert.equal(ret.returnValue, 120000);
+    assert.equal(ret.totalRefund, 120000);
+    const cancelled = command('cancel', { invoiceId: invoice.id }).result;
+    assert.equal(cancelled.returnValue, 150000);
+    assert.equal(cashFund(), 0);
+});
+test('overriding an IMEI price requires posPrice while sending the stored price does not', () => {
+    const data = db.getAllData();
+    data.products[0].imeiDetails = { I1: { salePrice: 150000 } };
+    const cashier = {
+        ...admin,
+        id: 'CASHIER_IMEI',
+        code: 'CASHIER_IMEI',
+        username: 'cashier_imei',
+        role: 'cashier',
+        branch: 'A',
+        branches: ['A'],
+        permissions: { pos: true }
+    };
+    data.users.push(cashier);
+    db.saveAllData(data);
+
+    // Thu ngân không có posPrice vẫn bán được đúng giá IMEI đã lưu.
+    const invoice = command(
+        'sale',
+        {
+            branch: 'A',
+            items: [{ code: 'SP', qty: 1, imeis: ['I1'], imeiPrices: { I1: 150000 } }],
+            given: 150000,
+            paymentMethod: 'cash'
+        },
+        app.revision(),
+        crypto.randomUUID(),
+        cashier
+    ).result;
+    assert.equal(invoice.total, 150000);
+
+    // Đổi giá khác giá lưu sẵn thì phải có quyền posPrice.
+    assert.throws(
+        () =>
+            command(
+                'sale',
+                {
+                    branch: 'A',
+                    items: [{ code: 'SP', qty: 1, imeis: ['I2'], imeiPrices: { I2: 999999 } }],
+                    given: 999999,
+                    paymentMethod: 'cash'
+                },
+                app.revision(),
+                crypto.randomUUID(),
+                cashier
+            ),
+        { status: 403 }
+    );
+});
+test('import stores salePrice per IMEI and cancelImport restores it', () => {
+    const data = db.getAllData();
+    data.products[0].imeiDetails = { I1: { salePrice: 100000 } };
+    db.saveAllData(data);
+    const imported = command('import', {
+        branch: 'A',
+        supplierCode: 'S',
+        items: [
+            {
+                code: 'SP',
+                qty: 1,
+                price: 50000,
+                salePrice: 175000,
+                hasImei: true,
+                imeis: ['NEW-PRICE'],
+                imeiDetails: { 'NEW-PRICE': { salePrice: 225000 } }
+            }
+        ],
+        paid: 50000,
+        paymentMethod: 'cash'
+    }).result;
+    let product = db.getAllData().products.find((p) => p.code === 'SP');
+    assert.equal(product.imeiDetails['NEW-PRICE'].salePrice, 225000);
+    command('cancel_import', { importId: imported.id });
+    product = db.getAllData().products.find((p) => p.code === 'SP');
+    assert.equal(product.imeiDetails['NEW-PRICE'], undefined);
+    assert.equal(product.imeiDetails.I1.salePrice, 100000);
+});
+test('import sets the sale price for a non-IMEI product and cancel restores it', () => {
+    const data0 = db.getAllData();
+    data0.products.push({
+        ...data0.products[0],
+        id: 'SP_PLAIN',
+        code: 'SP_PLAIN',
+        name: 'Phụ kiện',
+        stock: 0,
+        hasImei: false,
+        imeis: [],
+        price: 300000
+    });
+    db.saveAllData(data0);
+    const imported = command('import', {
+        branch: 'A',
+        supplierCode: 'S',
+        items: [{ code: 'SP_PLAIN', qty: 2, price: 100000, salePrice: 450000 }],
+        paid: 200000,
+        paymentMethod: 'cash'
+    }).result;
+    let product = db.getAllData().products.find((p) => p.code === 'SP_PLAIN');
+    assert.equal(product.price, 450000);
+    assert.equal(product.costPrice, 100000);
+    command('cancel_import', { importId: imported.id });
+    product = db.getAllData().products.find((p) => p.code === 'SP_PLAIN');
+    assert.equal(product.price, 300000);
+});
+test('import applies a line sale price to every serial without an explicit price', () => {
+    command('import', {
+        branch: 'A',
+        supplierCode: 'S',
+        items: [
+            {
+                code: 'SP',
+                qty: 2,
+                price: 50000,
+                salePrice: 275000,
+                hasImei: true,
+                imeis: ['LINE-PRICE-1', 'LINE-PRICE-2']
+            }
+        ],
+        paid: 100000,
+        paymentMethod: 'cash'
+    });
+    const product = db.getAllData().products.find((p) => p.code === 'SP');
+    assert.equal(product.imeiDetails['LINE-PRICE-1'].salePrice, 275000);
+    assert.equal(product.imeiDetails['LINE-PRICE-2'].salePrice, 275000);
+});
+test('POS rejects stale per-IMEI price even with posPrice and refuses a zero price', () => {
+    const data = db.getAllData();
+    data.products[0].imeiDetails = { I1: { salePrice: 120000 } };
+    data.users[0].permissions.posPrice = true;
+    db.saveAllData(data);
+    admin = db.getAllData().users[0];
+    assert.throws(
+        () =>
+            sell({
+                items: [
+                    {
+                        code: 'SP',
+                        qty: 1,
+                        imeis: ['I1'],
+                        expectedImeiPrices: { I1: 100000 },
+                        imeiPrices: { I1: 100000 }
+                    }
+                ],
+                given: 100000
+            }),
+        { status: 409, message: /Giá IMEI I1 đã đổi/ }
+    );
+    assert.throws(
+        () =>
+            sell({
+                items: [
+                    {
+                        code: 'SP',
+                        qty: 1,
+                        imeis: ['I1'],
+                        expectedImeiPrices: { I1: 120000 },
+                        imeiPrices: { I1: 0 }
+                    }
+                ],
+                given: 0
+            }),
+        { status: 422, message: /lớn hơn 0 cho IMEI I1/ }
+    );
+    // Giỏ cũ không gửi expectedImeiPrices vẫn bán được theo giá đã lưu.
+    const sold = sell({ items: [{ code: 'SP', qty: 1, imeis: ['I1'] }], given: 120000 });
+    assert.equal(sold.total, 120000);
+});
+
+test('returning and cancelling a legacy zero-priced IMEI line restores stock without error', () => {
+    const data = db.getAllData();
+    data.products[0].imeis = ['I2', 'I3'];
+    data.products[0].stock = 2;
+    data.products[0].imeiDetails = {};
+    data.invoices.unshift({
+        id: 'HD0',
+        code: 'HD0',
+        time: '01/01/2026 10:00',
+        createdAt: '2026-01-01T03:00:00.000Z',
+        customer: 'Khách lẻ',
+        phone: 'Tại quầy',
+        items: [
+            {
+                code: 'SP',
+                name: 'Product',
+                qty: 1,
+                price: 0,
+                total: 0,
+                netTotal: 0,
+                costPrice: 50000,
+                hasImei: true,
+                imeis: ['I1'],
+                imeiPrices: { I1: 0 }
+            }
+        ],
+        total: 0,
+        discount: 0,
+        paid: 0,
+        payments: [],
+        status: 'completed',
+        returnedTotal: 0,
+        paymentMethod: 'cash',
+        branch: 'A'
+    });
+    db.saveAllData(data);
+    const ret = command('return', {
+        invoiceId: 'HD0',
+        items: [{ code: 'SP', qty: 1, imeis: ['I1'] }],
+        refundMethod: 'cash'
+    }).result;
+    assert.equal(ret.returnValue, 0);
+    let product = db.getAllData().products[0];
+    assert.equal(product.stock, 3);
+    assert.ok(product.imeis.includes('I1'));
+
+    const data2 = db.getAllData();
+    data2.invoices.unshift({
+        ...data2.invoices.find((i) => i.id === 'HD0'),
+        id: 'HD0B',
+        code: 'HD0B'
+    });
+    data2.invoices = data2.invoices.filter((i) => i.id !== 'HD0');
+    data2.products[0].imeis = ['I2', 'I3'];
+    data2.products[0].stock = 2;
+    db.saveAllData(data2);
+    const cancelled = command('cancel', { invoiceId: 'HD0B' }).result;
+    assert.equal(cancelled.returnValue, 0);
+    product = db.getAllData().products[0];
+    assert.equal(product.stock, 3);
+    assert.ok(product.imeis.includes('I1'));
+});
+
+test('import only requires posPrice when the sale price actually changes', () => {
+    const data = db.getAllData();
+    const warehouse = {
+        ...admin,
+        id: 'WH_PRICE',
+        code: 'WH_PRICE',
+        username: 'wh_price',
+        role: 'warehouse',
+        branch: 'A',
+        branches: ['A'],
+        permissions: { imports: true }
+    };
+    data.users.push(warehouse);
+    db.saveAllData(data);
+    // Giá bán mặc định trùng giá sản phẩm -> nhân viên kho chỉ có quyền imports vẫn nhập được.
+    command(
+        'import',
+        {
+            branch: 'A',
+            supplierCode: 'S',
+            items: [
+                {
+                    code: 'SP',
+                    qty: 1,
+                    price: 50000,
+                    salePrice: 100000,
+                    hasImei: true,
+                    imeis: ['WH-OK']
+                }
+            ],
+            paid: 50000,
+            paymentMethod: 'cash'
+        },
+        app.revision(),
+        crypto.randomUUID(),
+        warehouse
+    );
+    assert.throws(
+        () =>
+            command(
+                'import',
+                {
+                    branch: 'A',
+                    supplierCode: 'S',
+                    items: [
+                        {
+                            code: 'SP',
+                            qty: 1,
+                            price: 50000,
+                            salePrice: 120000,
+                            hasImei: true,
+                            imeis: ['WH-NO']
+                        }
+                    ],
+                    paid: 50000,
+                    paymentMethod: 'cash'
+                },
+                app.revision(),
+                crypto.randomUUID(),
+                warehouse
+            ),
+        { status: 403 }
+    );
+    const product = db.getAllData().products[0];
+    assert.equal(product.imeiDetails['WH-OK'].salePrice, 100000);
+    assert.equal(product.price, 100000);
+});
 test('POS rejects custom sale price without posPrice permission', () => {
     const data = db.getAllData();
     const cashier = {
@@ -2151,6 +2489,120 @@ test('existing opening stock serials cannot be replaced without a stock document
     );
 });
 
+test('catalogPatch allows removing a private IMEI price to fall back to the shared price', () => {
+    const product = db.getAllData().products[0];
+    product.imeiDetails = { I1: { salePrice: 200000 }, I2: { salePrice: 150000 } };
+    db.saveAllData({ ...db.getAllData(), products: [product] });
+    const updated = {
+        ...db.getAllData().products[0],
+        imeiDetails: { I1: {}, I2: { salePrice: 150000 } }
+    };
+    command('catalogPatch', patchTable('products', [updated]));
+    const after = db.getAllData().products[0];
+    assert.equal(after.imeiDetails.I1.salePrice, undefined);
+    assert.equal(after.imeiDetails.I2.salePrice, 150000);
+    const sold = sell({ items: [{ code: 'SP', qty: 1, imeis: ['I1'] }], given: 100000 });
+    assert.equal(sold.total, 100000);
+    // Không được xóa giá riêng của máy đã bán/không còn tồn.
+    const stale = {
+        ...db.getAllData().products[0],
+        imeiDetails: { I1: {}, I2: { salePrice: 150000 }, GONE: { salePrice: 90000 } }
+    };
+    assert.throws(() => command('catalogPatch', patchTable('products', [stale])), { status: 409 });
+    assert.throws(
+        () =>
+            command(
+                'catalogPatch',
+                patchTable('products', [
+                    { ...db.getAllData().products[0], imeiDetails: { I2: { salePrice: 0 } } }
+                ])
+            ),
+        { status: 422 }
+    );
+});
+
+test('IMEI history is branch scoped, records actual catalog changes and ignores replay', () => {
+    const product = db.getAllData().products[0];
+    const history = (user = admin) => app.imeiPriceHistory(user, product.id, 'I1');
+    const initialCount = history().length;
+    const payload = patchTable('products', [
+        { ...product, imeiDetails: { I1: { salePrice: 170000 } } }
+    ]);
+    const requestId = crypto.randomUUID();
+    const revision = app.revision();
+    command('catalogPatch', payload, revision, requestId);
+    command('catalogPatch', payload, revision, requestId);
+    assert.equal(history().length, initialCount + 1);
+    assert.equal(history()[0].oldPrice, product.price);
+    assert.equal(history()[0].newPrice, 170000);
+    const clerk = { ...admin, role: 'staff', branches: ['B'], permissions: { products: true } };
+    assert.throws(() => history(clerk), { status: 404 });
+    assert.throws(() => history({ ...clerk, branches: ['A'], permissions: { pos: true } }), {
+        status: 403
+    });
+    const next = { ...db.getAllData().products[0], price: 125000 };
+    command('catalogPatch', patchTable('products', [next]));
+    assert.equal(history().length, initialCount + 1);
+    assert.equal(app.imeiPriceHistory(admin, product.id, 'I2')[0].newPrice, 125000);
+    command('catalogPatch', patchTable('products', [{ ...next, imeiDetails: {} }]));
+    assert.equal(history()[0].oldPrice, 170000);
+    assert.equal(history()[0].newPrice, 125000);
+    assert.equal(history()[0].newPrivate, 0);
+});
+
+test('catalogPatch updates sale prices of in-stock IMEIs and requires posPrice to do so', () => {
+    const product = db.getAllData().products[0];
+    product.imeiDetails = {
+        I1: { salePrice: 100000 },
+        I2: { salePrice: 120000 },
+        I3: { salePrice: 150000 }
+    };
+    db.saveAllData({ ...db.getAllData(), products: [product] });
+    const updated = {
+        ...db.getAllData().products[0],
+        imeiDetails: {
+            I1: { salePrice: 200000 },
+            I2: { salePrice: 200000 },
+            I3: { salePrice: 200000 }
+        }
+    };
+    const data = db.getAllData();
+    const clerk = {
+        ...admin,
+        id: 'CLERK_IMEI_PRICE',
+        code: 'CLERK_IMEI_PRICE',
+        username: 'clerk_imei_price',
+        role: 'custom',
+        permissions: { products: true }
+    };
+    data.users.push(clerk);
+    db.saveAllData(data);
+    assert.throws(
+        () =>
+            command(
+                'catalogPatch',
+                patchTable('products', [updated]),
+                app.revision(),
+                crypto.randomUUID(),
+                clerk
+            ),
+        { status: 403 }
+    );
+    assert.equal(db.getAllData().products[0].imeiDetails.I1.salePrice, 100000);
+
+    command('catalogPatch', patchTable('products', [updated]));
+    const after = db.getAllData().products[0];
+    assert.equal(after.imeiDetails.I1.salePrice, 200000);
+    assert.equal(after.imeiDetails.I2.salePrice, 200000);
+    assert.equal(after.imeiDetails.I3.salePrice, 200000);
+    // Giá vốn/tồn/serial không đổi.
+    assert.equal(after.stock, product.stock);
+    assert.equal(after.costPrice, product.costPrice);
+    assert.deepEqual(after.imeis, product.imeis);
+    const sold = sell({ items: [{ code: 'SP', qty: 1, imeis: ['I1'] }], given: 200000 });
+    assert.equal(sold.total, 200000);
+});
+
 test('import rejects metadata outside its serials and rolls back preceding lines', () => {
     const data = db.getAllData();
     data.products[0].imeiDetails = { I2: { images: ['/uploads/original.jpg'], condition: 'good' } };
@@ -3288,6 +3740,135 @@ test('exchange_import charges or receives only the difference and keeps supplier
     assert.equal(supplier.debt, 50000);
     assert.equal(supplier.debt, supplierDebtFromDocs());
     assert.equal(cashFund(), -120000);
+});
+test('supplier debt payment skips the part of an import already offset by a return', () => {
+    const first = command('import', {
+        branch: 'A',
+        supplierCode: 'S',
+        items: [{ code: 'SP', qty: 2, price: 50000, imeis: ['I4', 'I5'] }],
+        paid: 0,
+        paymentMethod: 'cash'
+    }).result;
+    command('return_import', {
+        importId: first.code,
+        items: [{ code: 'SP', qty: 1, imeis: ['I4'] }]
+    });
+    const second = command('import', {
+        branch: 'A',
+        supplierCode: 'S',
+        items: [{ code: 'SP', qty: 2, price: 50000, imeis: ['I6', 'I7'] }],
+        paid: 0,
+        paymentMethod: 'cash'
+    }).result;
+    assert.equal(db.getAllData().suppliers.find((s) => s.id === 'S').debt, 150000);
+
+    command('debt', { type: 'chi', branch: 'A', partnerId: 'S', amount: 100000, method: 'cash' });
+    let data = db.getAllData();
+    // Phiếu đầu chỉ còn nợ 50.000 sau khi trả hàng: không được trả thừa vào đó.
+    assert.equal(data.imports.find((i) => i.code === first.code).paid, 50000);
+    assert.equal(data.imports.find((i) => i.code === second.code).paid, 50000);
+    assert.equal(data.suppliers.find((s) => s.id === 'S').debt, 50000);
+    assert.equal(data.suppliers.find((s) => s.id === 'S').debt, supplierDebtFromDocs());
+
+    // Trả hết nợ xong vẫn trả hàng được cho phiếu thứ hai (trước đây bị chặn vì lệch công nợ).
+    command('debt', { type: 'chi', branch: 'A', partnerId: 'S', amount: 50000, method: 'cash' });
+    const ret = command('return_import', {
+        importId: second.code,
+        items: [{ code: 'SP', qty: 1, imeis: ['I6'] }]
+    }).result;
+    assert.equal(ret.debtReduced, 0);
+    assert.equal(ret.cashBack, 50000);
+    data = db.getAllData();
+    assert.equal(data.suppliers.find((s) => s.id === 'S').debt, 0);
+    assert.equal(supplierDebtFromDocs(), 0);
+});
+test('customer debt collection never allocates into COD delivery invoices', () => {
+    const delivery = command('deliverySale', {
+        branch: 'A',
+        customerId: 'C',
+        items: [{ code: 'SP', qty: 1, imeis: ['I1'] }],
+        given: 0,
+        carrierType: 'self',
+        receiverName: 'Người nhận',
+        receiverPhone: '0901234567',
+        receiverAddress: '1 Lê Lợi'
+    }).result;
+    const owed = sell({
+        given: 0,
+        customerId: 'C',
+        items: [{ code: 'SP', qty: 1, imeis: ['I2'] }]
+    });
+    assert.equal(db.getAllData().customers.find((c) => c.id === 'C').debt, 100000);
+
+    command('debt', { type: 'thu', branch: 'A', partnerId: 'C', amount: 100000, method: 'cash' });
+    let data = db.getAllData();
+    assert.equal(data.invoices.find((i) => i.id === owed.id).paid, 100000);
+    assert.equal(data.invoices.find((i) => i.id === delivery.invoice.id).paid, 0);
+    assert.equal(data.customers.find((c) => c.id === 'C').debt, 0);
+
+    // Đối soát COD sau đó vẫn ghi đúng phần tiền hàng vào hóa đơn giao hàng.
+    command('updateDeliveryStatus', { id: delivery.delivery.id, status: 'handed_over' });
+    command('settleDeliveryCod', { id: delivery.delivery.id, method: 'cash' });
+    data = db.getAllData();
+    assert.equal(data.invoices.find((i) => i.id === delivery.invoice.id).paid, 100000);
+    assert.equal(cashFund(), 200000);
+});
+test('exchange_import stamps every document with the manual exchange time', () => {
+    const imported = command('import', {
+        branch: 'A',
+        supplierCode: 'S',
+        items: [{ code: 'SP', qty: 2, price: 50000, imeis: ['I4', 'I5'] }],
+        paid: 100000,
+        paymentMethod: 'cash'
+    }).result;
+    const ex = command('exchange_import', {
+        importId: imported.code,
+        returnItems: [{ code: 'SP', qty: 1, imeis: ['I4'] }],
+        exchangeItems: [{ code: 'SP', qty: 1, price: 70000, imeis: ['I6'] }],
+        method: 'cash',
+        time: '2026-11-20T09:30'
+    }).result;
+    const createdAt = new Date(2026, 10, 20, 9, 30).toISOString();
+    const data = db.getAllData();
+    const ret = data.import_returns.find((r) => r.code === ex.returnCode);
+    const newImp = data.imports.find((i) => i.code === ex.exchangeCode);
+    const extra = data.cashbook.find((c) => c.category === 'Chi bù đổi hàng NCC');
+    for (const doc of [ex, ret, newImp, extra]) {
+        assert.equal(doc.time, '20/11/2026 09:30');
+        assert.equal(doc.createdAt, createdAt);
+    }
+
+    // Thiếu quyền editTime thì không được gửi giờ tùy chỉnh qua đổi hàng NCC.
+    const staff = {
+        ...admin,
+        id: 'WH',
+        code: 'WH',
+        username: 'wh',
+        role: 'warehouse',
+        branch: 'A',
+        branches: ['A'],
+        permissions: { imports: true }
+    };
+    const withStaff = db.getAllData();
+    withStaff.users.push(staff);
+    db.saveAllData(withStaff);
+    assert.throws(
+        () =>
+            command(
+                'exchange_import',
+                {
+                    importId: imported.code,
+                    returnItems: [{ code: 'SP', qty: 1, imeis: ['I5'] }],
+                    exchangeItems: [{ code: 'SP', qty: 1, price: 50000, imeis: ['I7'] }],
+                    method: 'cash',
+                    time: '2026-11-20T09:30'
+                },
+                app.revision(),
+                crypto.randomUUID(),
+                staff
+            ),
+        { status: 403 }
+    );
 });
 test('exchange_sale honours an edited sale price and requires the posPrice permission', () => {
     const sold = command('sale', {
