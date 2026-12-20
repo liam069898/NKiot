@@ -461,6 +461,66 @@ const MIGRATIONS = [
                     AND branch NOT IN ('', 'ALL', 'Toàn bộ chi nhánh')`);
             }
         }
+    },
+    {
+        version: 21,
+        name: 'bank_cashflow_sepay',
+        up(db) {
+            db.exec(`
+                CREATE TABLE IF NOT EXISTS bank_connections (
+                    id TEXT PRIMARY KEY, label TEXT NOT NULL, provider TEXT NOT NULL DEFAULT 'sepay',
+                    api_base_url TEXT NOT NULL DEFAULT 'https://my.sepay.vn/userapi',
+                    api_token_enc TEXT NOT NULL DEFAULT '', webhook_secret_enc TEXT NOT NULL DEFAULT '',
+                    webhook_auth TEXT NOT NULL DEFAULT 'api_key', status TEXT NOT NULL DEFAULT 'disconnected',
+                    last_sync_at TEXT, last_error TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS bank_accounts (
+                    id TEXT PRIMARY KEY, connectionId TEXT NOT NULL, providerAccountId TEXT NOT NULL,
+                    accountNumber TEXT NOT NULL, bankCode TEXT NOT NULL DEFAULT '', bankName TEXT NOT NULL DEFAULT '',
+                    accountHolder TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '', balance REAL,
+                    balanceAt TEXT, lastTransactionAt TEXT, active INTEGER NOT NULL DEFAULT 1,
+                    branchIds TEXT NOT NULL DEFAULT '[]', createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL,
+                    UNIQUE(connectionId, providerAccountId)
+                );
+                CREATE TABLE IF NOT EXISTS bank_transactions (
+                    id TEXT PRIMARY KEY, accountId TEXT NOT NULL, providerId TEXT NOT NULL,
+                    transactionDate TEXT NOT NULL, transferType TEXT NOT NULL, amount REAL NOT NULL,
+                    accumulated REAL, content TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+                    referenceCode TEXT NOT NULL DEFAULT '', providerCode TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'unmatched', ignoredReason TEXT NOT NULL DEFAULT '',
+                    createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL,
+                    UNIQUE(accountId, providerId)
+                );
+                CREATE TABLE IF NOT EXISTS bank_transaction_allocations (
+                    id TEXT PRIMARY KEY, transactionId TEXT NOT NULL, cashbookId TEXT,
+                    amount REAL NOT NULL, note TEXT NOT NULL DEFAULT '', createdBy TEXT NOT NULL DEFAULT '',
+                    createdAt TEXT NOT NULL, UNIQUE(transactionId, cashbookId)
+                );
+                CREATE TABLE IF NOT EXISTS bank_sync_state (
+                    accountId TEXT PRIMARY KEY, lastProviderId TEXT, lastSyncAt TEXT,
+                    lastError TEXT NOT NULL DEFAULT '', updatedAt TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS bank_tx_date ON bank_transactions(transactionDate DESC);
+                CREATE INDEX IF NOT EXISTS bank_tx_status ON bank_transactions(status, transactionDate DESC);
+                CREATE INDEX IF NOT EXISTS bank_alloc_tx ON bank_transaction_allocations(transactionId);
+            `);
+        }
+    },
+    {
+        version: 22,
+        name: 'bank_reconciliation_history',
+        up(db) {
+            db.exec(`
+                CREATE INDEX IF NOT EXISTS bank_alloc_voucher ON bank_transaction_allocations(cashbookId);
+                CREATE INDEX IF NOT EXISTS bank_account_date ON bank_transactions(accountId,transactionDate DESC);
+                CREATE TABLE IF NOT EXISTS bank_reconciliation_history (
+                    id INTEGER PRIMARY KEY, transactionId TEXT NOT NULL, action TEXT NOT NULL,
+                    cashbookId TEXT, amount INTEGER NOT NULL, reason TEXT NOT NULL,
+                    userId TEXT NOT NULL, createdAt TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS bank_review_tx ON bank_reconciliation_history(transactionId,id DESC);
+            `);
+        }
     }
 ];
 

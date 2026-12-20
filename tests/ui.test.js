@@ -33,6 +33,109 @@ function browser() {
     );
     return dom;
 }
+test('bank reconciliation limits allocation to the smaller remaining balance and sends the version', async () => {
+    const w = browser().window;
+    try {
+        const get = (key) => w.document.getElementById(`bank-${key}`);
+        const tx = {
+            id: 'tx1',
+            version: 7,
+            bankName: 'VCB',
+            accountNumber: '00123',
+            transferType: 'in',
+            status: 'partial',
+            amount: 200000,
+            allocatedAmount: 50000,
+            remainingAmount: 150000,
+            content: '<b>PT01</b>'
+        };
+        const sent = [];
+        w.eval('KVStore.user.role="admin"');
+        w.eval('KVStore').request = async (url, opts) => {
+            if (url.startsWith('/api/bank/reconcile-options?'))
+                return {
+                    transaction: tx,
+                    links: [],
+                    options: [
+                        {
+                            id: 'v1',
+                            code: 'PT01',
+                            availableAmount: 80000,
+                            person: 'Thu Hà',
+                            branch: 'A'
+                        }
+                    ]
+                };
+            if (url === '/api/bank/allocate') {
+                sent.push(JSON.parse(opts.body));
+                throw Object.assign(new Error('Mở lại giao dịch.'), { status: 409 });
+            }
+            assert.match(url, /status=pending/);
+            return { transactions: [tx], accounts: [], totals: { count: 1 }, limit: 50, offset: 0 };
+        };
+        await w.switchBankTab('reconcile');
+        assert.ok(get('transactions-tbody').querySelector('button'));
+        assert.equal(get('transactions-tbody').querySelector('b'), null);
+        await w.openBankReconcileModal('tx1');
+        get('find').value = 'thu ha';
+        w.filterBankOptions();
+        get('reconcile-cashbook').value = 'v1';
+        w.chooseBankVoucher();
+        assert.equal(get('reconcile-amount').value, '80.000');
+        get('reconcile-amount').value = '80.001';
+        await w.submitBankAllocation();
+        assert.equal(sent.length, 0);
+        get('reconcile-amount').value = '60.000';
+        await w.submitBankAllocation();
+        assert.deepEqual(sent, [
+            { transactionId: 'tx1', version: 7, cashbookId: 'v1', amount: 60000 }
+        ]);
+        assert.match(get('reconcile-error').textContent, /Mở lại/);
+        w.showLoginScreen(true);
+        assert.equal(get('reconcile-summary').textContent, '');
+    } finally {
+        w.close();
+    }
+});
+test('bank voucher lookup preserves the clicked receipt after switching branches in cashbook', async () => {
+    const w = browser().window;
+    try {
+        const store = w.eval('KVStore');
+        store.user.role = 'admin';
+        store.data.branches = [
+            { id: 'B1', name: 'Huế' },
+            { id: 'B2', name: 'Hà Nội' }
+        ];
+        store.data.settings.branch = 'Huế';
+        const requests = [];
+        store.request = async (url) => {
+            requests.push(new URL(url, 'http://localhost').searchParams);
+            return { transactions: [], accounts: [], totals: { count: 0 }, limit: 50, offset: 0 };
+        };
+        await w.switchBankTab('transactions');
+        assert.equal(requests[0].get('branch'), 'B1');
+        store.data.settings.branch = 'Hà Nội';
+        store.data.cashbook = [
+            {
+                id: 'r2',
+                code: 'PT002',
+                type: 'thu',
+                amount: 80000,
+                branch: 'Hà Nội',
+                method: 'Chuyển khoản',
+                category: 'Bán hàng'
+            }
+        ];
+        w.renderCashbook();
+        w.document.querySelector('#cashbook-tbody .bank-link').click();
+        const query = requests.at(-1);
+        assert.equal(query.get('branch'), 'B2');
+        assert.equal(query.get('cashbookId'), 'r2');
+        assert.match(w.document.getElementById('bank-voucher').textContent, /PT002/);
+    } finally {
+        w.close();
+    }
+});
 test('login screen and modals are top-level so a closed modal can never hide the app', () => {
     const dom = browser(),
         w = dom.window;

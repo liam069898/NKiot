@@ -1811,6 +1811,86 @@
                 }
             }
         </style>
+        <style>
+            .bank-tab{min-height:40px;padding:8px 14px;border:1px solid #e6eaed;border-radius:9px;background:#fff;color:#526579;font-weight:600;white-space:nowrap}.bank-tab.active{background:#fff3e9;color:#a63d11;border-color:#efc0a3}.bank-money-in{color:#047857}.bank-money-out{color:#b91c1c}.bank-status{display:inline-flex;padding:3px 8px;border-radius:99px;background:#fff7ed;color:#9a3412;font-size:11px;font-weight:650}.bank-status.matched{background:#ecfdf5;color:#047857}.bank-row{border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;background:#fff}.bank-row:hover{border-color:#e8a580}.bank-row button{min-height:36px}@media(max-width:640px){.bank-tab{flex:1;padding-inline:8px;font-size:12px}.bank-kpi{padding:10px!important}.bank-kpi strong{font-size:16px!important}}
+        </style>
+        <style id="bank-layout">
+            #view-bank {color:#19344e;font-size:13px;font-variant-numeric:tabular-nums;overflow-y:auto}
+            #view-bank > * {flex:none;min-width:0}
+            :is(#view-bank,#bank-reconcile-modal) [hidden]{display:none!important}
+            #bank-reconcile-modal,#bank-account-modal {z-index:145}
+            #bank-account-modal > div {max-height:90dvh;overflow:auto;overflow-wrap:anywhere}
+            #bank-account-branches label {min-height:40px}
+            #bank-account-branches input {width:17px;height:17px;flex-shrink:0}
+            .bank-sheet {background:white;border:1px solid #dce3ea;border-radius:8px;padding:16px;min-width:0;font-size:13px;color:#19344e;overflow-wrap:anywhere}
+            .bank-sheet h2 {font-size:15px;line-height:1.4;font-weight:650;margin-bottom:8px}
+            .bank-sheet p,#bank-sync-status,#bank-shared,.bank-sheet small {display:block;color:#526579;font-size:12px;line-height:1.5;margin:4px 0}
+            #bank-shared {margin-bottom:10px}
+            .bank-nav,#bank-filters,.bank-line {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+            .bank-nav,#bank-filters {margin-bottom:12px}
+            .bank-nav {border-bottom:1px solid #d5dee7;gap:0}
+            .bank-nav .bank-tab {background:none;border:0;border-bottom:2px solid transparent;border-radius:0}
+            .bank-nav .active {border-bottom-color:#b44112;color:#92370e}
+            .bank-link {display:inline-block;font:inherit;font-size:12.5px;font-weight:600;min-height:36px;color:#1c54a0;padding:4px 6px;cursor:pointer}
+            #cashbook-tbody .bank-link {display:block;margin:auto}
+            .bank-link:hover:not(:disabled) {text-decoration:underline}
+            :is(#view-bank,#bank-reconcile-modal,#bank-account-modal) button:disabled {opacity:.5;cursor:default}
+            :is(#view-bank,#bank-reconcile-modal,#bank-account-modal) :focus-visible {outline:2px solid #b44112;outline-offset:1px}
+            :is(#view-bank,#bank-reconcile-modal) :is(input,select) {background:#fff;border:1px solid #cbd5df;border-radius:6px;min-height:38px;max-width:100%;min-width:0;padding:6px 9px;color:#19344e;font-size:13px;font-weight:400}
+            #bank-filters label {display:flex;align-items:center;gap:5px;min-width:0}
+            #bank-search {flex:1 1 200px}
+            #bank-account-filter {max-width:min(100%,290px)}
+            #bank-kpis {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:12px;color:#526579}
+            #bank-kpis strong {display:block;font-size:clamp(16px,1.5vw,22px);margin-top:4px;font-weight:650}
+            #bank-kpis button {text-align:left;color:#1c54a0}
+            .bank-columns {display:grid;grid-template-columns:minmax(0,1.7fr) minmax(305px,1fr);align-items:start;gap:12px}
+            .bank-line {width:100%;justify-content:space-between;text-align:left;padding-block:10px;border-top:1px solid #e4e9ef}
+            .bank-line > :first-child {flex:1 1 110px;min-width:0}
+            .bank-line > :last-child {text-align:right}
+            .bank-line strong {display:block}
+            button.bank-line:hover,#bank-transactions-panel tbody tr:hover {background:#f6f8fa}
+            .bank-status.ignored {background:#eef2f6;color:#415269}
+            .bank-status.partial {background:#eff6ff;color:#194b98}
+            #bank-transactions-panel table {text-align:left;width:100%;table-layout:fixed}
+            #bank-transactions-panel :is(th,td) {padding:10px 6px;border-top:1px solid #e4e9ef;vertical-align:middle}
+            #bank-transactions-panel :is(th,td):nth-child(2) {width:30%}
+            #bank-transactions-panel :is(th,td):is(:nth-child(3),:nth-child(5)) {text-align:right}
+            #bank-transactions-panel :is(th,td):nth-child(5) {width:96px}
+            #bank-transactions-panel th {font-size:12px;color:#526579}
+            #bank-config label,#bank-match-fields label {display:block;font-weight:600;margin:12px 0}
+            .bank-sheet :is(input,select) {display:block;width:100%;margin-top:4px}
+            #bank-reconcile-modal .bank-sheet {width:min(100%,580px);max-height:92dvh;display:flex;flex-direction:column;padding:0}
+            #bank-reconcile-modal form > .bank-line {padding:10px 16px;flex-shrink:0}
+            #bank-reconcile-modal form > .bank-line:first-child {border-top:none;border-bottom:1px solid #dce3ea}
+            #bank-reconcile-modal h2 {margin:0}
+            #bank-reconcile-modal .bank-body {overflow:auto;padding:16px}
+            #bank-reconcile-modal fieldset {min-width:0}
+            #bank-reconcile-remaining {display:block;margin:10px 0}
+            #bank-reconcile-summary {white-space:pre-line;margin-bottom:8px}
+            #bank-reconcile-submit {color:white;background:#a73e12;margin-left:auto;border:0}
+            #bank-reconcile-error {color:#b91c1c}
+            #bank-ignore {flex:none;text-align:left}
+            @media(max-width:960px){
+                .bank-columns {grid-template-columns:minmax(0,1fr)}
+                #bank-kpis {grid-template-columns:repeat(2,minmax(0,1fr))}
+            }
+            @media(max-width:760px){
+                .bank-sheet {padding:12px}
+                .bank-nav,#bank-filters {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+                .bank-nav {grid-template-columns:repeat(4,minmax(0,1fr))}
+                .bank-nav .bank-tab {padding-inline:1px;font-size:12px;white-space:normal}
+                #bank-filters label {display:block}
+                #bank-filters :is(input,select) {width:100%;max-width:100%;padding-inline:5px}
+                #bank-filters :is(#bank-account-filter,#bank-search,#bank-voucher) {grid-column:1/-1}
+                #bank-transactions-panel :is(table,tbody) {display:block}
+                #bank-transactions-panel thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+                #bank-transactions-panel tr {display:grid;grid-template-columns:1fr 1fr;border-top:1px solid #dce3ea;align-items:center;padding:8px 0}
+                #bank-transactions-panel tbody tr td:nth-child(n) {width:auto;border:0;padding:3px}
+                #bank-transactions-panel td:nth-child(2),#bank-transactions-panel td[colspan] {grid-column:1/-1}
+                #bank-transactions-panel td:nth-child(3) {grid-row:1;grid-column:2}
+                :is(#view-bank,#bank-reconcile-modal,#bank-account-modal) :is(button,input:not([type=checkbox]),select) {min-height:44px}
+            }
+        </style>
         <style id="management-responsive">
             /* Keep the same rows, controls and sorting state at all widths. */
             #management-layout {
@@ -3140,6 +3220,17 @@
                                     />
                                 </svg>
                                 <span class="sidebar-label">Sổ quỹ</span>
+                            </button>
+                            <button
+                                id="nav-bank"
+                                type="button"
+                                onclick="switchView('bank')"
+                                title="Ngân hàng & Dòng tiền"
+                                class="nav-btn"
+                                data-perm="cashbook"
+                            >
+                                <svg class="nav-icon" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M5 10v8m4-8v8m6-8v8m4-8v8M3 20h18M4 10l8-6 8 6"/></svg>
+                                <span class="sidebar-label">Ngân hàng</span>
                             </button>
                             <button
                                 id="nav-reports"
@@ -6318,11 +6409,83 @@
                             </button>
                         </div>
                         <span class="hidden sm:inline"
-                            >Tự động đối soát dòng tiền thu/chi chi nhánh theo thời gian thực</span
+                            >Chọn Tra sao kê để xem giao dịch đã gắn với phiếu chuyển khoản</span
                         >
                     </div>
                 </div>
             </main>
+
+            <main id="view-bank" class="view-container hidden flex-1 min-h-0 px-2.5 py-2.5 sm:px-4 sm:py-3 max-w-[1600px] w-full mx-auto flex flex-col overflow-y-auto">
+                <div class="flex flex-wrap items-center justify-between gap-2.5 mb-3 flex-shrink-0">
+                    <div class="min-w-0"><h1 class="text-[17px] sm:text-[18px] font-bold text-gray-900">Ngân hàng &amp; Dòng tiền</h1><p id="bank-sync-status" role="status"></p></div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button class="bank-tab" type="button" onclick="renderBankWorkspace()">Tải lại</button>
+                        <button id="bank-sync-btn" hidden type="button" onclick="syncBankTransactions()" class="bank-tab">Đồng bộ ngay</button>
+                        <button id="bank-add-account" hidden type="button" onclick="openBankAccountForm()" class="bank-tab active">+ Thêm tài khoản</button>
+                    </div>
+                </div>
+                <div class="bank-nav" role="group" aria-label="Khu vực ngân hàng">
+                    <button class="bank-tab active" data-bank-tab="overview" onclick="switchBankTab('overview')">Tổng quan</button><button class="bank-tab" data-bank-tab="transactions" onclick="switchBankTab('transactions')">Giao dịch</button><button class="bank-tab" data-bank-tab="reconcile" onclick="switchBankTab('reconcile')">Đối soát</button><button class="bank-tab" data-bank-tab="accounts" onclick="switchBankTab('accounts')">Tài khoản</button>
+                </div>
+                <form id="bank-filters" onsubmit="event.preventDefault();renderBankWorkspace()" onchange="renderBankWorkspace()">
+                    <select id="bank-account-filter" aria-label="Tài khoản"><option value="">Tất cả tài khoản</option></select>
+                    <label>Từ <input id="bank-from" type="date"></label>
+                    <label>Đến <input id="bank-to" type="date"></label>
+                    <select id="bank-direction" aria-label="Chiều giao dịch"><option value="">Tiền vào và ra</option><option value="in">Tiền vào</option><option value="out">Tiền ra</option></select>
+                    <select id="bank-status-filter" aria-label="Trạng thái"><option value="all">Tất cả trạng thái</option><option value="unmatched">Chưa đối soát</option><option value="partial">Đã gắn một phần</option><option value="matched">Đã khớp</option><option value="ignored">Đã bỏ qua</option></select>
+                    <input id="bank-search" type="search" placeholder="Nội dung, mã tham chiếu" aria-label="Tìm giao dịch" oninput="clearTimeout(bankTimer);bankTimer=setTimeout(()=>renderBankWorkspace(),300)" onchange="event.stopPropagation()">
+                    <button id="bank-voucher" type="button" class="bank-link" onclick="switchBankTab('transactions')" hidden></button>
+                    <button type="button" class="bank-link" onclick="resetBankFilters();renderBankWorkspace()">Xóa bộ lọc</button>
+                </form>
+                <div id="bank-content" hidden>
+                    <p id="bank-shared" hidden>Tài khoản dùng chung hiển thị toàn bộ sao kê, không chỉ các khoản của chi nhánh đang chọn.</p>
+                    <section id="bank-overview-panel">
+                        <div id="bank-kpis" class="bank-sheet"></div>
+                        <div class="bank-columns">
+                            <div class="bank-sheet"><h2>Giao dịch gần đây</h2><div id="bank-flow-list"></div><button class="bank-link" onclick="switchBankTab('transactions')">Xem tất cả giao dịch</button></div>
+                            <div class="bank-sheet"><h2>Số dư gần nhất</h2><div id="bank-balance-list"></div><button class="bank-link" onclick="switchBankTab('accounts')">Xem tài khoản</button></div>
+                        </div>
+                    </section>
+                    <section id="bank-transactions-panel" class="bank-sheet" hidden>
+                        <h2 id="bank-list-title"></h2>
+                        <table aria-labelledby="bank-list-title"><thead><tr><th>Ngày / Tài khoản</th><th>Nội dung</th><th>Số tiền</th><th>Đối soát</th><th>Thao tác</th></tr></thead><tbody id="bank-transactions-tbody"></tbody></table>
+                        <div class="bank-line"><span id="bank-count" role="status"></span><div><button id="bank-prev" class="bank-link">Trang trước</button> <button id="bank-next" class="bank-link">Trang sau</button></div></div>
+                    </section>
+                    <section id="bank-accounts-panel" class="bank-columns" hidden>
+                        <div class="bank-sheet"><h2>Tài khoản ngân hàng</h2><div id="bank-accounts-list"></div></div>
+                        <form id="bank-config" class="bank-sheet" hidden onsubmit="event.preventDefault();saveBankConfig()">
+                            <h2>Kết nối SePay</h2><p id="bank-config-status" role="status"></p>
+                            <label>API Token để đồng bộ lịch sử<input id="bank-sepay-token" type="password" autocomplete="new-password"></label>
+                            <label>API Key nhận webhook<input id="bank-sepay-secret" type="password" autocomplete="new-password"></label>
+                            <p>Để trống để giữ khóa đã lưu. Trên SePay, chọn JSON, xác thực API Key và cả hai chiều tiền vào, tiền ra.</p>
+                            <label>URL webhook (cần HTTPS công khai)<input id="bank-webhook-url" readonly onclick="this.select()"></label>
+                            <button type="submit" class="bank-tab active">Lưu cấu hình</button>
+                        </form>
+                    </section>
+                </div>
+            </main>
+            <div id="bank-account-modal" class="kv-modal hidden fixed inset-0 bg-black/40 z-[140] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="bank-account-title"><div class="bg-white rounded-2xl w-full max-w-lg p-5 space-y-3"><div class="flex justify-between"><h2 id="bank-account-title" class="font-bold">Thêm tài khoản ngân hàng</h2><button type="button" onclick="closeBankAccountForm()" aria-label="Đóng">×</button></div><label class="block text-sm font-semibold">Tên gợi nhớ<input id="bank-account-label" class="w-full border rounded-xl px-3 py-2 mt-1" placeholder="Tài khoản bán hàng"></label><label class="block text-sm font-semibold">Số tài khoản<input id="bank-account-number" class="w-full border rounded-xl px-3 py-2 mt-1"></label><label class="block text-sm font-semibold">Tên ngân hàng<input id="bank-account-bank" class="w-full border rounded-xl px-3 py-2 mt-1" placeholder="Vietcombank"></label><label class="block text-sm font-semibold">Mã tài khoản SePay<input id="bank-account-provider-id" class="w-full border rounded-xl px-3 py-2 mt-1"></label><fieldset><legend class="text-sm font-semibold">Chi nhánh sử dụng</legend><div id="bank-account-branches" class="grid grid-cols-2 gap-2 mt-1"></div></fieldset><div class="flex justify-end gap-2"><button type="button" onclick="closeBankAccountForm()" class="glass-btn-secondary px-3 py-2 rounded-xl">Hủy</button><button type="button" onclick="saveBankAccount()" class="glass-btn-primary text-white px-3 py-2 rounded-xl">Lưu tài khoản</button></div></div></div>
+            <div id="bank-reconcile-modal" class="kv-modal hidden fixed inset-0 bg-black/40 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="bank-reconcile-title">
+                <form class="bank-sheet" onsubmit="event.preventDefault();submitBankAllocation()">
+                    <div class="bank-line"><h2 id="bank-reconcile-title">Đối soát giao dịch</h2><button class="bank-link" type="button" onclick="closeBankReconcileModal()">Đóng</button></div>
+                    <div class="bank-body">
+                        <div id="bank-reconcile-summary"></div>
+                        <div id="bank-links"></div>
+                        <strong id="bank-reconcile-remaining"></strong>
+                        <fieldset id="bank-match-fields">
+                            <label>Tìm phiếu chuyển khoản<input id="bank-find" type="search" placeholder="Mã phiếu, người nộp hoặc nhận, ghi chú" oninput="filterBankOptions()"></label>
+                            <label>Phiếu thu / chi<select id="bank-reconcile-cashbook" onchange="chooseBankVoucher()"></select></label>
+                            <label>Số tiền gắn (đ)<input id="bank-reconcile-amount" type="text" inputmode="numeric" oninput="checkBankAllocation()" aria-describedby="bank-reconcile-help"></label>
+                        </fieldset>
+                        <p id="bank-reconcile-help" role="status"></p>
+                        <p id="bank-reconcile-error" role="alert"></p>
+                    </div>
+                    <div class="bank-line">
+                        <button id="bank-ignore" class="bank-link" type="button">Bỏ qua</button>
+                        <button id="bank-reconcile-submit" type="submit" class="bank-tab active" disabled>Gắn vào phiếu</button>
+                    </div>
+                </form>
+            </div>
 
             <!-- ========================================== -->
             <!-- VIEW 8: BÁO CÁO (REPORTS) -->
