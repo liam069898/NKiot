@@ -11,6 +11,13 @@ const { createProvisioner } = require('./admin-provision');
 const { securityHeaders } = require('./security-headers');
 const backup = require('./backup');
 
+// Hostnames the Cloudflare tunnel forwards to this portal. Loopback stays allowed for
+// local/SSH-tunnel access; anything else is rejected as before.
+const ADMIN_HOSTS = String(process.env.NKIOT_ADMIN_HOSTS || 'admin.nkiot.site,admin.nshop.site')
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+
 const ASSETS = {
     '/': ['admin.html', 'text/html; charset=utf-8'],
     '/admin.js': ['admin.js', 'text/javascript; charset=utf-8'],
@@ -113,15 +120,30 @@ function createAdminServer({ dataDir, password, hubUrl, scheduleHour } = {}) {
     }
     const handler = async (req, res) => {
         try {
-            if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host || ''))
+            const host = String(req.headers.host || '').toLowerCase();
+            const loopback = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
+            if (!loopback && !ADMIN_HOSTS.includes(host.split(':')[0]))
                 fail('Host không hợp lệ.', 403);
-            const url = new URL(req.url, 'http://localhost');
+            // The tunnel terminates TLS and forwards the original scheme.
+            const proto =
+                String(req.headers['x-forwarded-proto'] || '')
+                    .split(',')[0]
+                    .trim()
+                    .toLowerCase() || (loopback ? 'http' : 'https');
+            const url = new URL(req.url, `${proto}://${host}`);
             if (!url.pathname.startsWith('/api/')) return staticAsset(req, res, url);
-            if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)
+            if (req.headers.origin && req.headers.origin !== `${proto}://${host}`)
                 fail('Origin không hợp lệ.', 403);
             const now = Date.now();
             if (url.pathname === '/api/login' && req.method === 'POST') {
-                const ip = req.socket.remoteAddress;
+                // Behind the tunnel every request arrives from 127.0.0.1, so the login
+                // throttle must key on the forwarded client address instead.
+                const ip =
+                    String(req.headers['cf-connecting-ip'] || '').trim() ||
+                    String(req.headers['x-forwarded-for'] || '')
+                        .split(',')[0]
+                        .trim() ||
+                    req.socket.remoteAddress;
                 const prior = attempts.get(ip);
                 const attempt =
                     prior && prior.until > now ? prior : { count: 0, until: now + 15 * 60000 };
@@ -141,7 +163,7 @@ function createAdminServer({ dataDir, password, hubUrl, scheduleHour } = {}) {
                 sessions.set(id, { csrf, expires: now + 12 * 3600000 });
                 res.setHeader(
                     'Set-Cookie',
-                    `nkiot_admin_session=${id}; HttpOnly; SameSite=Strict; Path=/`
+                    `nkiot_admin_session=${id}; HttpOnly; SameSite=Strict; Path=/${proto === 'https' ? '; Secure' : ''}`
                 );
                 return send(res, 200, { success: true, csrf });
             }
@@ -254,7 +276,7 @@ function createAdminServer({ dataDir, password, hubUrl, scheduleHour } = {}) {
                 sessions.delete(token);
                 res.setHeader(
                     'Set-Cookie',
-                    'nkiot_admin_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'
+                    `nkiot_admin_session=; HttpOnly; SameSite=Strict; Path=/${proto === 'https' ? '; Secure' : ''}; Max-Age=0`
                 );
                 return send(res, 200, { success: true });
             }
