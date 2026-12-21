@@ -155,6 +155,46 @@ test('processPendingTasks marks unknown on client failure and done on success', 
     }
 });
 
+test('network timeouts stop at five attempts without starving later delivery jobs', async (t) => {
+    const id = seedDelivery('confirmed');
+    const second = seedDelivery('submitted', 'VP-SECOND');
+    const d = db.getDb();
+    assert.ok(delivery.requeueCreateOrderTask(id).ok);
+    d.prepare('UPDATE delivery_tasks SET attempt=4 WHERE deliveryId=?').run(id);
+    assert.ok(delivery.enqueueOrderEdit(second, { note: 'test' }).ok);
+    t.mock.method(vtp, 'enabled', () => true);
+    t.mock.method(vtp, 'availableServices', async () => [{ code: 'VCN', price: 10000 }]);
+    const create = t.mock.method(vtp, 'createOrderNlp', async () => {
+        throw Object.assign(new Error('timeout'), { network: true });
+    });
+    const edit = t.mock.method(vtp, 'editOrder', async () => ({ status: 200 }));
+    assert.equal((await delivery.processPendingTasks()).processed, 2);
+    assert.equal((await delivery.processPendingTasks()).processed, 0);
+    assert.equal(create.mock.callCount(), 1);
+    assert.equal(edit.mock.callCount(), 1);
+    const task = d.prepare('SELECT * FROM delivery_tasks WHERE deliveryId=?').get(id);
+    assert.equal(task.status, 'unknown');
+    assert.equal(task.attempt, 5);
+    assert.equal(task.nextAttemptAt, null);
+});
+
+test('a 504 invalidates an outstanding 505 decision before the worker sends it', async (t) => {
+    const id = seedDelivery('handed_over', 'VP-504');
+    const emit = (code) => delivery.handleWebhook({ ORDER_NUMBER: 'VP-504', ORDER_STATUS: code });
+    emit(505);
+    assert.ok(delivery.enqueueOrderAction(id, 'approve_return').ok);
+    emit(504);
+    t.mock.method(vtp, 'enabled', () => true);
+    const update = t.mock.method(vtp, 'updateOrder', async () => ({ status: 200 }));
+    await delivery.processPendingTasks();
+    assert.equal(update.mock.callCount(), 0);
+    assert.equal(delivery.enqueueOrderAction(id, 'redeliver').ok, false);
+    assert.equal(
+        db.getDb().prepare('SELECT status FROM delivery_orders WHERE id=?').get(id).status,
+        'returning'
+    );
+});
+
 test('create_order task stops retrying after a carrier-side error and surfaces it as failed', async () => {
     const id = seedDelivery('confirmed');
     // attempt đã đủ ngưỡng: lỗi nghiệp vụ từ hãng phải chuyển thành failed (không retry vô hạn).
@@ -277,7 +317,13 @@ test('enqueueOrderAction validates state before queueing an update task', () => 
 });
 
 test('update_order task calls Viettel Post UpdateOrder and completes', async () => {
-    const id = seedDelivery('returning', 'VP-ACT-3');
+    const id = seedDelivery('handed_over', 'VP-ACT-3');
+    const request = {
+        ORDER_NUMBER: 'VP-ACT-3',
+        ORDER_STATUS: 505,
+        ORDER_STATUSDATE: '01/12/2026 10:00:00'
+    };
+    delivery.handleWebhook(request);
     assert.equal(delivery.enqueueOrderAction(id, 'redeliver').ok, true);
     const calls = [];
     const original = vtp.updateOrder;
@@ -289,6 +335,13 @@ test('update_order task calls Viettel Post UpdateOrder and completes', async () 
     try {
         await delivery.processPendingTasks();
         assert.deepEqual(calls, [{ type: 3, code: 'VP-ACT-3', note: '' }]);
+        delivery.handleWebhook(request);
+        assert.equal(delivery.enqueueOrderAction(id, 'redeliver').ok, false);
+        delivery.handleWebhook({ ORDER_NUMBER: 'VP-ACT-3', ORDER_STATUS: 501 });
+        assert.equal(
+            db.getDb().prepare('SELECT status FROM delivery_orders WHERE id=?').get(id).status,
+            'delivered'
+        );
         const task = db
             .getDb()
             .prepare('SELECT status, lastError FROM delivery_tasks WHERE deliveryId=?')
@@ -425,7 +478,8 @@ test('labelUrl builds the official DigitalizePrint link and reuses the cached pr
 
     test('edit_order task sends the edit to Viettel Post and updates the order', async () => {
         const id = seedDelivery('submitted', 'VP-EDIT-1');
-        const patch = { receiverPhone: '0999888777', codRequested: 555000 };
+        const patch = { receiverPhone: '0999888777', codRequested: 100000 };
+        assert.equal(delivery.enqueueOrderEdit(id, { codRequested: 555000 }).reason, 'cod_locked');
         assert.equal(delivery.enqueueOrderEdit(id, patch).ok, true);
         // Đã có thao tác đang chờ nên không xếp thêm
         assert.equal(delivery.enqueueOrderEdit(id, { note: 'x' }).reason, 'action_pending');
@@ -446,7 +500,8 @@ test('labelUrl builds the official DigitalizePrint link and reuses the cached pr
                 .prepare('SELECT receiverPhone, codRequested FROM delivery_orders WHERE id=?')
                 .get(id);
             assert.equal(row.receiverPhone, '0999888777');
-            assert.equal(row.codRequested, 555000);
+            assert.equal(row.codRequested, 100000);
+            assert.equal(calls[0].MONEY_COLLECTION, 100000);
         } finally {
             vtp.editOrder = original;
             delete process.env.NKIOT_VTP_BASE_URL;
@@ -521,7 +576,7 @@ test('labelUrl builds the official DigitalizePrint link and reuses the cached pr
         assert.ok(Number(row.nextAttemptAt) <= Date.now());
     });
 
-    test('editing COD on an order keeps its COD record consistent', async () => {
+    test('shipping edits cannot change the amount owed, even by setting COD to zero', () => {
         const id = seedDelivery('submitted', 'VP-EDIT-COD');
         db.getDb().prepare('UPDATE delivery_orders SET codRequested=200000 WHERE id=?').run(id);
         db.getDb()
@@ -544,22 +599,20 @@ test('labelUrl builds the official DigitalizePrint link and reuses the cached pr
             );
 
         const patch = { codRequested: 0 };
-        assert.equal(delivery.enqueueOrderEdit(id, patch).ok, true);
-        const original = vtp.editOrder;
-        vtp.editOrder = async () => ({ status: 200, error: false });
-        process.env.NKIOT_VTP_BASE_URL = 'https://partnerdev.viettelpost.vn';
-        try {
-            await delivery.processPendingTasks();
-        } finally {
-            vtp.editOrder = original;
-            delete process.env.NKIOT_VTP_BASE_URL;
-        }
+        assert.equal(delivery.enqueueOrderEdit(id, patch).reason, 'cod_locked');
+        assert.equal(
+            db
+                .getDb()
+                .prepare('SELECT count(*) AS n FROM delivery_tasks WHERE deliveryId=?')
+                .get(id).n,
+            0
+        );
         const rec = db
             .getDb()
             .prepare('SELECT codRequested, status FROM delivery_cod_records WHERE deliveryId=?')
             .get(id);
-        assert.equal(rec.codRequested, 0, 'kỳ vọng COD phải theo giá trị mới');
-        assert.equal(rec.status, 'settled', 'COD về 0 thì coi như không còn thu hộ');
+        assert.equal(rec.codRequested, 200000);
+        assert.equal(rec.status, 'unpaid');
     });
 
     test('carrier fee is stored from createOrder response and refreshed by webhook', async () => {

@@ -1,7 +1,7 @@
 'use strict';
 const db = require('./db');
 const { requirePermission, allowedBranches } = require('./security');
-const { FALLBACK_BRANCH, ALL_BRANCHES } = require('./constants');
+const { FALLBACK_BRANCH, ALL_BRANCHES, RETAIL_CUSTOMER_CODE } = require('./constants');
 const { matchesDateFilter, foldText } = require('./app-utils');
 const registered = new WeakSet();
 const bad = (message, status = 400) => {
@@ -89,8 +89,17 @@ function listInvoices(user, params) {
             args.push(...scope);
         }
         const extraJson = `CASE WHEN json_valid(i.extra) THEN i.extra ELSE '{}' END`;
-        const returned = `(EXISTS(SELECT 1 FROM returns r WHERE r.invoiceCode=i.code) OR COALESCE(json_extract(${extraJson},'$.hasReturned'),0) != 0)`;
-        const isDeliveryExpr = `(COALESCE(json_extract(${extraJson},'$.cod'),0) != 0 OR json_extract(${extraJson},'$.channel')='delivery' OR EXISTS(SELECT 1 FROM delivery_orders d WHERE d.invoiceId=i.id))`;
+        const returned = `(i.status!='cancelled' AND (EXISTS(SELECT 1 FROM returns r WHERE r.invoiceCode=i.code) OR COALESCE(json_extract(${extraJson},'$.hasReturned'),0) != 0))`;
+        const isDeliveryExpr = `(COALESCE(json_extract(${extraJson},'$.cod'),0) != 0 OR COALESCE(json_extract(${extraJson},'$.channel'),'counter')='delivery' OR EXISTS(SELECT 1 FROM delivery_orders d WHERE d.invoiceId=i.id))`;
+        // JSON null denotes a guest. Only legacy invoices without the field may use contact details.
+        const customerCode = `CASE
+            WHEN json_type(${extraJson},'$.customerId') IS NOT NULL THEN
+                (SELECT c.code FROM customers c WHERE c.id=json_extract(${extraJson},'$.customerId'))
+            WHEN coalesce(i.phone,'') NOT IN ('','Tại quầy') THEN
+                (SELECT min(c.code) FROM customers c WHERE c.phone=i.phone AND c.code!='${RETAIL_CUSTOMER_CODE}' HAVING count(*)=1)
+            WHEN coalesce(i.customer,'')!='' THEN
+                (SELECT min(c.code) FROM customers c WHERE c.name=i.customer AND c.code!='${RETAIL_CUSTOMER_CODE}' HAVING count(*)=1)
+            END`;
         if (status === 'completed') where.push(`i.status='completed' AND NOT ${returned}`);
         if (status === 'returned') where.push(returned);
         if (status === 'cancelled') where.push("i.status='cancelled'");
@@ -115,14 +124,11 @@ function listInvoices(user, params) {
             args.push(adv.product, adv.product);
         }
         if (adv.customer) {
-            // Subquery theo mã khách không phụ thuộc từng hóa đơn nên SQLite chỉ chạy một lần.
             where.push(
                 `(instr(nkiot_fold(i.customer),?)>0 OR instr(nkiot_fold(COALESCE(i.phone,'')),?)>0
-                  OR i.phone IN (SELECT c.phone FROM customers c
-                      WHERE c.phone IS NOT NULL AND c.phone!='' AND instr(nkiot_fold(c.code),?)>0)
-                  OR i.customer IN (SELECT c.name FROM customers c WHERE instr(nkiot_fold(c.code),?)>0))`
+                  OR instr(nkiot_fold(COALESCE(${customerCode},'')),?)>0)`
             );
-            args.push(...Array(4).fill(adv.customer));
+            args.push(...Array(3).fill(adv.customer));
         }
         if (adv.shipment) {
             where.push(
@@ -160,9 +166,9 @@ function listInvoices(user, params) {
             .prepare(
                 `SELECT i.id,i.code,i.time,i.customer,i.phone,i.total,i.paid,COALESCE(i.discount,0) AS discount,i.status,
             i.branch,i.redPaid,i.cashier,
-            (SELECT r.code FROM returns r WHERE r.invoiceCode=i.code LIMIT 1) AS returnCode,
+            (SELECT r.code FROM returns r WHERE r.invoiceCode=i.code AND i.status!='cancelled' LIMIT 1) AS returnCode,
             (SELECT d.code FROM delivery_orders d WHERE d.invoiceId=i.id LIMIT 1) AS deliveryCode,
-            (SELECT c.code FROM customers c WHERE (c.phone IS NOT NULL AND c.phone != '' AND c.phone=i.phone) OR c.name=i.customer LIMIT 1) AS customerCode,
+            ${customerCode} AS customerCode,
             ${isDeliveryExpr} AS isDelivery,
             ${returned} AS hasReturned FROM invoices i
             WHERE ${clause} ORDER BY i.rowid LIMIT ? OFFSET ?`

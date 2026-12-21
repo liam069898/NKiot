@@ -20,6 +20,21 @@ const MAX_NETWORK_RETRY = 5;
 
 const enabled = () => vtp.enabled();
 
+// Match db.getAllData(): carrierType, items and carrier decisions live in extra.
+function readOrder(id) {
+    const row = db
+        .getDb()
+        .prepare('SELECT * FROM delivery_orders WHERE id=? OR code=?')
+        .get(id, id);
+    if (!row) return null;
+    const fields = JSON.parse(row.extra || '{}');
+    return { ...fields, ...row };
+}
+
+function pendingReturn(order) {
+    return order.returnRequestId && !order.returnApproved && order.status === 'handed_over';
+}
+
 function nowIso() {
     return new Date().toISOString();
 }
@@ -101,7 +116,7 @@ function claimNextTask() {
         const row = d
             .prepare(
                 `SELECT * FROM delivery_tasks
-                 WHERE status IN ('pending','unknown')
+                 WHERE (status='pending' OR (status='unknown' AND nextAttemptAt IS NOT NULL))
                    AND (nextAttemptAt IS NULL OR nextAttemptAt <= ?)
                  ORDER BY rowid LIMIT 1`
             )
@@ -124,22 +139,33 @@ function claimNextTask() {
 
 function finishTask(id, { status, lastError = '', delivery = null, nextAttemptAt = null }) {
     const d = db.getDb();
+    // A webhook or manual handover can advance the order during the HTTP call.
+    // Keep the carrier reference, but never undo a later state or replace another code.
+    if (delivery) {
+        const saved = d
+            .prepare(
+                `UPDATE delivery_orders SET shipmentCode=?,
+            status=CASE WHEN status='confirmed' THEN 'submitted' ELSE status END,
+            carrierFee=COALESCE(?,carrierFee), updatedAt=?
+            WHERE id=? AND status NOT IN ('returned','cancelled') AND shipmentCode IN ('',?)`
+            )
+            .run(
+                delivery.shipmentCode,
+                delivery.carrierFee ?? null,
+                nowIso(),
+                delivery.id,
+                delivery.shipmentCode
+            );
+        if (!saved.changes) {
+            status = 'failed';
+            lastError = `Đơn đã thay đổi. Cần đối chiếu vận đơn ${delivery.shipmentCode} với Viettel Post.`;
+        }
+    }
     d.prepare(
         `UPDATE delivery_tasks
          SET status=?, lastError=?, attempt=attempt+1, nextAttemptAt=?, updatedAt=?
-         WHERE id=?`
+         WHERE id=? AND status='running'`
     ).run(status, lastError, nextAttemptAt, nowIso(), id);
-    if (delivery) {
-        const fields = Object.keys(delivery).filter((k) => k !== 'id');
-        if (fields.length) {
-            const set = fields.map((k) => `${k}=?`).join(',');
-            d.prepare(`UPDATE delivery_orders SET ${set}, updatedAt=? WHERE id=?`).run(
-                ...fields.map((k) => delivery[k]),
-                nowIso(),
-                delivery.id
-            );
-        }
-    }
     // Ghi ngoài transaction POS: tăng revision để client đang mở thấy trạng thái vận đơn mới.
     db.bumpRevision();
 }
@@ -203,7 +229,8 @@ function cancelWithReversal(orderId, reason) {
         const admin = (dataObj.users || []).find(
             (u) => u.role === 'admin' && u.status === 'active'
         );
-        if (orderInData && admin && orderInData.status !== 'cancelled') {
+        if (!orderInData || !admin) throw new Error('Thiếu đơn hoặc quản trị viên để hoàn kho.');
+        if (orderInData.status !== 'cancelled') {
             domain.cancelDeliveryOrder(
                 dataObj,
                 admin,
@@ -211,9 +238,12 @@ function cancelWithReversal(orderId, reason) {
                 true
             );
         }
+        domain.syncSharedAvailability(dataObj);
         db.saveAllData(dataObj, true);
+        require('./hub-client').enqueue(dataObj);
         db.bumpRevision();
         d.exec('COMMIT');
+        require('./hub-client').scheduleSync();
     } catch (error) {
         if (d.isTransaction) d.exec('ROLLBACK');
         throw error;
@@ -235,9 +265,7 @@ function enqueueOrderAction(deliveryId, action, note = '') {
     const type = VTP_ACTIONS[action];
     if (!type) return { ok: false, reason: 'unknown_action' };
     const d = db.getDb();
-    const order = d
-        .prepare('SELECT * FROM delivery_orders WHERE id=? OR code=?')
-        .get(deliveryId, deliveryId);
+    const order = readOrder(deliveryId);
     if (!order) return { ok: false, reason: 'unknown_order' };
     if (order.carrierType === 'self') return { ok: false, reason: 'self_delivery' };
     if (!order.shipmentCode) return { ok: false, reason: 'no_shipment_code' };
@@ -246,14 +274,14 @@ function enqueueOrderAction(deliveryId, action, note = '') {
     // Đơn nhập tay đang "Chờ lấy hàng" (confirmed) vẫn hủy được vì đã có mã vận đơn.
     if (action === 'cancel' && !['confirmed', 'submitted'].includes(order.status))
         return { ok: false, reason: 'not_cancellable' };
-    if (['approve_return', 'redeliver'].includes(action) && order.status !== 'returning')
+    if (['approve_return', 'redeliver'].includes(action) && !pendingReturn(order))
         return { ok: false, reason: 'not_returning' };
     if (action === 'delete' && order.status !== 'cancelled')
         return { ok: false, reason: 'not_cancelled' };
 
     const pending = d
         .prepare(
-            "SELECT 1 FROM delivery_tasks WHERE deliveryId=? AND action='update_order' AND status IN ('pending','running')"
+            "SELECT 1 FROM delivery_tasks WHERE deliveryId=? AND action IN ('edit_order','update_order') AND (status IN ('pending','running') OR (status='unknown' AND nextAttemptAt IS NOT NULL))"
         )
         .get(order.id);
     if (pending) return { ok: false, reason: 'action_pending' };
@@ -266,7 +294,12 @@ function enqueueOrderAction(deliveryId, action, note = '') {
         `VTP-ACT-${order.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         order.id,
         'update_order',
-        JSON.stringify({ type, action, note: text(note, 200) }),
+        JSON.stringify({
+            type,
+            action,
+            note: text(note, 200),
+            returnRequestId: order.returnRequestId
+        }),
         0,
         Date.now(),
         'pending',
@@ -284,7 +317,7 @@ function buildCreateOrderPayload(record) {
     const cod = record.paymentType === 3 || record.paymentType === 2;
     const items = Array.isArray(record.items) ? record.items : [];
     const totalQty = items.reduce((n, it) => n + (Number(it.qty) || 0), 0);
-    const listItem = items.slice(0, 50).map((it) => ({
+    const listItem = items.map((it) => ({
         PRODUCT_NAME: vtp.bytes(it.name || it.code, 150),
         PRODUCT_QUANTITY: Number(it.qty) || 1,
         PRODUCT_PRICE: Math.max(0, Number(it.price) || 0),
@@ -318,7 +351,23 @@ function buildCreateOrderPayload(record) {
 
 async function processTask(task) {
     const d = db.getDb();
-    const record = d.prepare('SELECT * FROM delivery_orders WHERE id=?').get(task.deliveryId);
+    let record;
+    try {
+        record = readOrder(task.deliveryId);
+    } catch (error) {
+        finishTask(task.id, {
+            status: 'failed',
+            lastError: 'Không đọc được chi tiết đơn giao hàng.'
+        });
+        return;
+    }
+    if (record?.carrierType === 'self') {
+        finishTask(task.id, {
+            status: 'failed',
+            lastError: 'Không gửi đơn tự giao sang Viettel Post.'
+        });
+        return;
+    }
     if (!record) {
         finishTask(task.id, { status: 'done' });
         return;
@@ -343,6 +392,11 @@ async function processTask(task) {
         // Chọn dịch vụ khả dụng cho tuyến trước khi tạo đơn: tránh lỗi
         // "Price does not apply to this itinerary!" do dịch vụ không áp dụng tuyến.
         const resolved = await resolveService(record);
+        const current = readOrder(record.id);
+        if (current?.status !== 'confirmed' || current.shipmentCode) {
+            finishTask(task.id, { status: 'done' });
+            return;
+        }
         if (!resolved) {
             const err = new Error(
                 'Viettel Post không có dịch vụ vận chuyển cho tuyến này. Kiểm tra lại địa chỉ gửi/nhận.'
@@ -370,7 +424,6 @@ async function processTask(task) {
             delivery: {
                 id: record.id,
                 shipmentCode: orderNumber,
-                status: 'submitted',
                 ...(carrierFee > 0 ? { carrierFee } : {})
             }
         });
@@ -410,6 +463,17 @@ async function processOrderAction(task, record) {
         payload = JSON.parse(task.payload || '{}');
     } catch {}
     const type = Number(payload.type);
+    const decision = type === 2 || type === 3;
+    if (
+        decision &&
+        (!pendingReturn(record) || record.returnRequestId !== payload.returnRequestId)
+    ) {
+        finishTask(task.id, {
+            status: 'failed',
+            lastError: 'Yêu cầu chuyển hoàn không còn hiệu lực.'
+        });
+        return;
+    }
     const attempt = (Number(task.attempt) || 0) + 1;
     if (![1, 2, 3, 4, 5].includes(type)) {
         finishTask(task.id, {
@@ -427,6 +491,13 @@ async function processOrderAction(task, record) {
     }
     try {
         await vtp.updateOrder(type, record.shipmentCode, text(payload.note, 150));
+        if (decision && readOrder(record.id)?.returnRequestId === payload.returnRequestId) {
+            // Acknowledgement is not a 504. Wait for the actual delivery/return event.
+            patchOrderExtra(record.id, {
+                returnRequestId: type === 2 ? payload.returnRequestId : null,
+                returnApproved: type === 2
+            });
+        }
         if (type === 4) {
             // Hãng đã xác nhận hủy: đảo chứng từ ngay để kho/tiền không bị treo,
             // không phụ thuộc webhook (webhook 107 đến sau sẽ bị bỏ qua do đã hủy).
@@ -434,6 +505,11 @@ async function processOrderAction(task, record) {
                 cancelWithReversal(record.id, payload.note || 'Hủy vận đơn qua Viettel Post');
             } catch (error) {
                 console.error('Không đảo được chứng từ khi hủy qua hãng:', error.message);
+                finishTask(task.id, {
+                    status: 'failed',
+                    lastError: 'Hãng đã hủy, cần kiểm tra hoàn kho và tiền: ' + error.message
+                });
+                return;
             }
         }
         finishTask(task.id, { status: 'done' });
@@ -467,6 +543,11 @@ async function processOrderEdit(task, record) {
     if (!['confirmed', 'submitted'].includes(record.status))
         return fail('Chỉ sửa được đơn hãng chưa lấy hàng (đã gửi hãng).');
     if (!patch || !Object.keys(patch).length) return fail('Không có thông tin cần cập nhật.');
+    // Also protect jobs queued before this version: shipping edits cannot change the invoice.
+    if (patch.codRequested !== undefined && patch.codRequested !== record.codRequested)
+        return fail('Không thể đổi số tiền COD qua sửa vận đơn. Kiểm tra lại hóa đơn.');
+    delete patch.codRequested;
+    if (!Object.keys(patch).length) return finishTask(task.id, { status: 'done' });
     try {
         await vtp.editOrder(buildEditPayload({ ...record, ...patch }));
         const fields = Object.keys(patch);
@@ -475,8 +556,6 @@ async function processOrderEdit(task, record) {
                 `UPDATE delivery_orders SET ${fields.map((k) => `${k}=?`).join(',')}, updatedAt=? WHERE id=?`
             )
             .run(...fields.map((k) => patch[k]), nowIso(), record.id);
-        // Sửa COD phải đồng bộ kỳ vọng thu hộ, nếu không đối soát sẽ báo lệch sai.
-        if (patch.codRequested !== undefined) syncCodAfterEdit(record.id);
         finishTask(task.id, { status: 'done' });
     } catch (error) {
         const detail = String(error.message || error).slice(0, 500);
@@ -549,6 +628,10 @@ function handleWebhook(payload) {
                 'SELECT * FROM delivery_orders WHERE shipmentReference=? OR code=? OR orderNumber=?'
             )
             .get(reference, reference, reference);
+        if (record && JSON.parse(record.extra || '{}')?.carrierType === 'self')
+            return { recorded: false, reason: 'self_delivery' };
+        if (record && record.shipmentCode && record.shipmentCode !== text(data.ORDER_NUMBER, 200))
+            return { recorded: false, reason: 'shipment_mismatch' };
         if (record) {
             d.prepare('UPDATE delivery_orders SET shipmentCode=?, updatedAt=? WHERE id=?').run(
                 text(data.ORDER_NUMBER, 200),
@@ -567,6 +650,7 @@ function handleWebhook(payload) {
     try {
         recordExtra = JSON.parse(record.extra || '{}');
     } catch {}
+    if (recordExtra.carrierType === 'self') return { recorded: false, reason: 'self_delivery' };
     if (recordExtra.manualShipment && !recordExtra.vtpVerified)
         patchOrderExtra(record.id, { vtpVerified: true });
     const statusDate = text(data.ORDER_STATUSDATE, 40) || nowIso();
@@ -609,7 +693,12 @@ function handleWebhook(payload) {
     }
     // C1: đối soát COD theo số tiền hãng báo đã thu. Chỉ ghi nhận "hãng đã thu",
     // KHÔNG coi là đã về tài khoản; đối soát tiền về vẫn do cửa hàng xác nhận.
-    if (!already) reconcileCod(record.id, data);
+    if (
+        !already &&
+        statusCode === 501 &&
+        !['returning', 'returned', 'cancelled'].includes(record.status)
+    )
+        reconcileCod(record.id, data);
     // Đồng bộ cước vận chuyển thực tế hãng báo (MONEY_TOTALFEE) vào đơn.
     const actualCarrierFee = Number(data.MONEY_TOTALFEE);
     if (
@@ -624,7 +713,22 @@ function handleWebhook(payload) {
         );
         db.bumpRevision();
     }
+    if (
+        !already &&
+        statusCode === 505 &&
+        !recordExtra.returnRequestId &&
+        ['confirmed', 'submitted', 'handed_over'].includes(record.status)
+    ) {
+        d.prepare(
+            `UPDATE delivery_orders SET status='handed_over',
+            extra=json_set(extra,'$.returnRequestId',?,'$.returnApproved',0), updatedAt=? WHERE id=?`
+        ).run(id, nowIso(), record.id);
+        db.bumpRevision();
+        return { recorded: true, deliveryId: record.id, status: statusCode };
+    }
     const next = applyStatus({ ...record }, statusCode);
+    if (recordExtra.returnRequestId && ['delivered', 'returning'].includes(next.status))
+        patchOrderExtra(record.id, { returnRequestId: null, returnApproved: false });
     if (next.status === record.status)
         return { recorded: true, deliveryId: record.id, status: statusCode, unchanged: true };
 
@@ -660,10 +764,10 @@ function handleWebhook(payload) {
 // Đặt lại task create_order failed về pending để worker thử lại, không chạm đến chứng từ bán.
 function requeueCreateOrderTask(deliveryId) {
     const d = db.getDb();
-    const order = d
-        .prepare('SELECT * FROM delivery_orders WHERE id=? OR code=?')
-        .get(deliveryId, deliveryId);
+    const order = readOrder(deliveryId);
     if (!order) return { ok: false, reason: 'unknown_order' };
+    if (order.carrierType === 'self' || order.shipmentCode || order.manualShipment)
+        return { ok: false, reason: 'task_not_retryable' };
     if (order.status !== 'confirmed') return { ok: false, reason: 'not_confirmed' };
     const task = d
         .prepare(
@@ -717,9 +821,9 @@ const LABEL_TTL_MS = 15 * 60 * 1000;
 // để in nhiều lần không phải gọi hãng lại.
 async function labelUrl(orderId, { size = 'A5', showPostage = 0 } = {}) {
     const d = db.getDb();
-    const order = d
-        .prepare('SELECT * FROM delivery_orders WHERE id=? OR code=?')
-        .get(orderId, orderId);
+    const order = readOrder(orderId);
+    if (order?.carrierType === 'self')
+        throw Object.assign(new Error('Đơn tự giao không in nhãn Viettel Post.'), { status: 409 });
     if (!order) {
         const error = new Error('Không tìm thấy vận đơn.');
         error.status = 404;
@@ -751,11 +855,7 @@ async function labelUrl(orderId, { size = 'A5', showPostage = 0 } = {}) {
     const host = /partnerdev/i.test(vtp.currentBaseUrl()) ? LABEL_HOST_DEV : LABEL_HOST_PROD;
     const type = LABEL_TYPES[String(size).toUpperCase()] || LABEL_TYPES.A5;
     // In được nhãn ⇒ hãng xác nhận mã vận đơn tồn tại; đánh dấu đã xác thực cho đơn nhập tay.
-    let orderExtra = {};
-    try {
-        orderExtra = JSON.parse(order.extra || '{}');
-    } catch {}
-    if (orderExtra.manualShipment && !orderExtra.vtpVerified)
+    if (order.manualShipment && !order.vtpVerified)
         patchOrderExtra(order.id, { vtpVerified: true });
     const url = `${host}/DigitalizePrint/report.do?type=${encodeURIComponent(type)}&bill=${encodeURIComponent(printCode)}&showPostage=${showPostage ? 1 : 0}`;
     return { url, expiresAt, printCode };
@@ -829,13 +929,20 @@ function reconcileCod(deliveryId, data) {
     if (!rec || ['settled', 'cancelled'].includes(rec.status)) return;
     const expected = Number(rec.codRequested) || 0;
     const collected = Number(data.MONEY_COLLECTION);
-    if (!expected || !Number.isFinite(collected) || collected <= 0) return;
+    if (
+        !expected ||
+        data.MONEY_COLLECTION == null ||
+        String(data.MONEY_COLLECTION).trim() === '' ||
+        !Number.isSafeInteger(collected) ||
+        collected < 0
+    )
+        return;
     const now = nowIso();
-    const status = collected >= expected ? 'carrier_collected' : 'disputed';
+    const status = collected === expected ? 'carrier_collected' : 'disputed';
     const note =
-        collected >= expected
+        collected === expected
             ? `Hãng báo đã thu ${collected}đ (dự kiến ${expected}đ). Chờ tiền về tài khoản để đối soát.`
-            : `Hãng thu ${collected}đ, thiếu ${expected - collected}đ so với dự kiến ${expected}đ.`;
+            : `Hãng thu ${collected}đ, ${collected < expected ? 'thiếu' : 'thừa'} ${Math.abs(expected - collected)}đ so với dự kiến ${expected}đ.`;
     d.prepare(
         'UPDATE delivery_cod_records SET codCollected=?, status=?, note=?, updatedAt=? WHERE id=?'
     ).run(collected, status, text(note, 500), now, rec.id);
@@ -843,56 +950,8 @@ function reconcileCod(deliveryId, data) {
     db.bumpRevision();
 }
 
-// Sau khi sửa COD của vận đơn, đồng bộ lại kỳ vọng thu hộ để đối soát không báo lệch sai.
-function syncCodAfterEdit(deliveryId) {
-    const d = db.getDb();
-    const order = d.prepare('SELECT codRequested FROM delivery_orders WHERE id=?').get(deliveryId);
-    const rec = d.prepare('SELECT * FROM delivery_cod_records WHERE deliveryId=?').get(deliveryId);
-    if (!order || !rec || ['settled', 'cancelled'].includes(rec.status)) return;
-    const expected = Math.max(0, Number(order.codRequested) || 0);
-    const collected = Number(rec.codCollected) || 0;
-    let status = rec.status;
-    let note = rec.note || '';
-    if (expected === 0) {
-        if (collected > 0) {
-            status = 'disputed';
-            note = `Đã sửa COD về 0 nhưng hãng báo đã thu ${collected}đ.`;
-        } else {
-            status = 'settled';
-            note = 'Đơn không còn tiền thu hộ sau khi sửa.';
-        }
-    } else if (collected <= 0) {
-        status = rec.status === 'partial_prepaid' ? 'partial_prepaid' : 'unpaid';
-        note = '';
-    } else if (collected >= expected) {
-        status = 'carrier_collected';
-        note = `Hãng báo đã thu ${collected}đ (dự kiến ${expected}đ). Chờ tiền về tài khoản để đối soát.`;
-    } else {
-        status = 'disputed';
-        note = `Hãng thu ${collected}đ, thiếu ${expected - collected}đ sau khi sửa.`;
-    }
-    d.prepare(
-        'UPDATE delivery_cod_records SET codRequested=?, status=?, note=?, settledAt=?, updatedAt=? WHERE id=?'
-    ).run(
-        expected,
-        status,
-        text(note, 500),
-        status === 'settled' ? nowIso() : rec.settledAt || null,
-        nowIso(),
-        rec.id
-    );
-    setOrderCodStatus(deliveryId, status);
-}
-
 // ===== A3: Sửa thông tin vận đơn đã gửi hãng =====
-const EDITABLE_FIELDS = [
-    'receiverName',
-    'receiverPhone',
-    'receiverAddress',
-    'note',
-    'weightGram',
-    'codRequested'
-];
+const EDITABLE_FIELDS = ['receiverName', 'receiverPhone', 'receiverAddress', 'note', 'weightGram'];
 
 function buildEditPayload(record) {
     const cod = record.paymentType === 3 || record.paymentType === 2;
@@ -925,18 +984,18 @@ function buildEditPayload(record) {
 // Xếp yêu cầu sửa vận đơn (chỉ khi hãng chưa lấy hàng).
 function enqueueOrderEdit(deliveryId, changes = {}) {
     const d = db.getDb();
-    const order = d
-        .prepare('SELECT * FROM delivery_orders WHERE id=? OR code=?')
-        .get(deliveryId, deliveryId);
+    const order = readOrder(deliveryId);
     if (!order) return { ok: false, reason: 'unknown_order' };
     if (order.carrierType === 'self') return { ok: false, reason: 'self_delivery' };
     if (!order.shipmentCode) return { ok: false, reason: 'no_shipment_code' };
     if (!['confirmed', 'submitted'].includes(order.status))
         return { ok: false, reason: 'not_editable' };
+    if (changes.codRequested != null && Number(changes.codRequested) !== order.codRequested)
+        return { ok: false, reason: 'cod_locked' };
     const patch = {};
     for (const key of EDITABLE_FIELDS) {
         if (changes[key] === undefined || changes[key] === '') continue;
-        if (key === 'weightGram' || key === 'codRequested') {
+        if (key === 'weightGram') {
             const n = Number(changes[key]);
             if (!Number.isFinite(n) || n < 0) return { ok: false, reason: 'invalid_value' };
             patch[key] = Math.round(n);
@@ -947,7 +1006,7 @@ function enqueueOrderEdit(deliveryId, changes = {}) {
     if (!Object.keys(patch).length) return { ok: false, reason: 'nothing_to_change' };
     const pending = d
         .prepare(
-            "SELECT 1 FROM delivery_tasks WHERE deliveryId=? AND action IN ('edit_order','update_order') AND status IN ('pending','running')"
+            "SELECT 1 FROM delivery_tasks WHERE deliveryId=? AND action IN ('edit_order','update_order') AND (status IN ('pending','running') OR (status='unknown' AND nextAttemptAt IS NOT NULL))"
         )
         .get(order.id);
     if (pending) return { ok: false, reason: 'action_pending' };
@@ -1000,10 +1059,8 @@ async function batchLabelUrl(orderIds, { size = 'A5', showPostage = 0 } = {}) {
     const ids = [...new Set((Array.isArray(orderIds) ? orderIds : []).map(String))].slice(0, 100);
     const orders = [];
     for (const id of ids) {
-        const o = d
-            .prepare('SELECT id, shipmentCode FROM delivery_orders WHERE id=? OR code=?')
-            .get(id, id);
-        if (o && o.shipmentCode) orders.push(o);
+        const o = readOrder(id);
+        if (o && o.carrierType !== 'self' && o.shipmentCode) orders.push(o);
     }
     if (!orders.length) {
         const error = new Error('Không có vận đơn nào đã có mã để in.');

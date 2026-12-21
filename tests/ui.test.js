@@ -33,6 +33,274 @@ function browser() {
     );
     return dom;
 }
+test('delivery actions separate a 505 request from a 504 shipment and protect COD edits', () => {
+    const w = browser().window;
+    try {
+        const order = {
+            id: 'T',
+            code: 'T',
+            carrierType: 'viettelpost',
+            shipmentCode: 'V1',
+            status: 'handed_over',
+            returnRequestId: 'WH1',
+            codRequested: 100000
+        };
+        w.eval('KVStore.data').delivery_orders = [order];
+        const buttons = () => w.buildDeliveryDetailActionButtons(order, order.id, 'unpaid');
+        assert.match(buttons(), /redeliver/);
+        assert.doesNotMatch(buttons(), /promptSettleDeliveryCod|confirmReturnPosDelivery/);
+        order.status = 'returning';
+        order.returnRequestId = null;
+        assert.doesNotMatch(buttons(), /redeliver|approve_return|promptSettleDeliveryCod/);
+        assert.match(buttons(), /confirmReturnPosDelivery/);
+        order.status = 'submitted';
+        w.openVtpEditModal(order.id);
+        assert.equal(w.document.getElementById('vtp-edit-cod').readOnly, true);
+    } finally {
+        w.close();
+    }
+});
+
+test('invoice exchange stays disabled until delivery and COD settlement; guests have no customer code', () => {
+    const w = browser().window;
+    try {
+        const data = w.eval('KVStore.data');
+        data.customers = [
+            { id: 'c1', code: 'KH1', name: 'An', phone: '0901' },
+            { id: 'c2', code: 'KH2', name: 'An', phone: '0902' }
+        ];
+        const inv = {
+            id: 'sale1',
+            code: 'HD1',
+            status: 'completed',
+            customer: 'An',
+            phone: '0901',
+            customerId: null,
+            total: 100,
+            paid: 0,
+            items: [{ code: 'sp', name: 'SP', price: 100, qty: 1, total: 100 }]
+        };
+        assert.equal(w.customerCodeOf(inv), '');
+        assert.equal(w.customerCodeOf({ ...inv, customerId: 'c2' }), 'KH2');
+        assert.equal(w.customerCodeOf({ customer: 'An' }), '');
+        const order = {
+            invoiceId: inv.id,
+            status: 'confirmed',
+            codRequested: 100,
+            codStatus: 'unpaid'
+        };
+        data.delivery_orders = [order];
+        data.invoices = [inv];
+        const render = () => w.renderInvoiceDetailHtml(inv);
+        assert.match(render(), /Chờ giao hàng/);
+        order.status = 'delivered';
+        assert.doesNotMatch(render(), /openExchangeModal/);
+        order.codStatus = 'settled';
+        assert.match(render(), /openExchangeModal/);
+    } finally {
+        w.close();
+    }
+});
+
+test('bank picker opens after saving a token and sends only selected accounts and branches', async () => {
+    const w = browser().window;
+    try {
+        const get = (key) => w.document.getElementById(`bank-${key}`);
+        const store = w.eval('KVStore');
+        store.user.role = 'admin';
+        store.data.branches = [
+            { id: 'A', name: 'Huế' },
+            { id: 'B', name: 'Hà Nội' }
+        ];
+        store.data.settings.branch = 'Huế';
+        w.eval("state.currentView='bank'");
+        let configured = false;
+        const sent = [];
+        const choices = ['add', 'add', 'linked', 'inactive', 'repair'].map((action, i) => ({
+            action,
+            bankName: 'Test',
+            label: '<b>Test</b>',
+            accountNumber: `0012${i}`,
+            providerAccountId: String(i + 1)
+        }));
+        store.request = async (url, opts) => {
+            if (url.startsWith('/api/bank/dashboard')) return { accounts: [], transactions: [] };
+            if (url === '/api/bank/config') {
+                if (opts?.method === 'POST') configured = true;
+                return { config: { configured }, choices };
+            }
+            if (url === '/api/bank/sepay-accounts') return { choices };
+            if (url === '/api/bank/accounts') {
+                sent.push(JSON.parse(opts.body));
+                return { added: 2, repaired: 0 };
+            }
+            throw Error(url);
+        };
+        await w.switchBankTab('accounts');
+        assert.equal(get('account-provider-id'), null);
+        assert.equal(get('manual'), null);
+        assert.equal(get('account-number'), null);
+        assert.equal(get('account-bank'), null);
+        assert.ok(get('add-account').hidden);
+        assert.ok(!get('config-fields').hidden);
+        assert.ok(get('sepay-token').required);
+        get('sepay-token').value = 'fixture';
+        await w.saveBankConfig();
+        assert.equal(get('sepay-token').value, '');
+        assert.match(get('discovery-status').textContent, /Đã lưu cấu hình SePay/);
+        assert.equal(get('account-modal').classList.contains('hidden'), false);
+        assert.ok(get('config-fields').hidden && get('config-fields').disabled);
+        assert.ok(!get('add-account').hidden);
+        assert.equal(get('picks').querySelector('b'), null);
+        const boxes = get('picks').querySelectorAll('input');
+        assert.equal(boxes.length, 5);
+        assert.ok(boxes[2].disabled && boxes[3].disabled);
+        assert.ok(get('account-submit').disabled);
+        boxes[0].checked = boxes[1].checked = true;
+        get('account-branches').querySelectorAll('input')[1].checked = true;
+        w.refreshBankSelection();
+        assert.ok(!get('account-submit').disabled);
+        await w.saveBankAccount();
+        assert.deepEqual(sent, [{ selected: choices.slice(0, 2), branchIds: ['A', 'B'] }]);
+        assert.ok(get('account-modal').classList.contains('hidden'));
+        await w.openBankAccountForm();
+        assert.doesNotMatch(get('discovery-status').textContent, /Đã lưu cấu hình SePay/);
+        get('picks').querySelectorAll('input')[4].checked = true;
+        w.refreshBankSelection();
+        assert.ok(get('branch-group').hidden);
+        assert.ok(!get('repair-note').hidden);
+        assert.equal(get('account-submit').disabled, false);
+        w.showLoginScreen(true);
+        assert.equal(get('picks').children.length, 0);
+    } finally {
+        w.close();
+    }
+});
+
+test('bank saved credentials show account selection, not a blank credentials form', async () => {
+    const w = browser().window;
+    try {
+        const get = (k) => w.document.getElementById(`bank-${k}`);
+        const store = w.eval('KVStore');
+        store.user.role = 'admin';
+        const calls = [];
+        store.request = async (url, opts) => {
+            if (url.startsWith('/api/bank/dashboard')) return { accounts: [], transactions: [] };
+            if (url === '/api/bank/config')
+                return { config: { configured: true, webhookConfigured: true } };
+            if (url === '/api/bank/sepay-accounts') {
+                calls.push(opts.body);
+                return { choices: [] };
+            }
+            throw Error(url);
+        };
+        await w.switchBankTab('accounts');
+        assert.ok(get('config-fields').hidden && get('config-fields').disabled);
+        assert.match(get('config-status').textContent, /đã lưu/);
+        assert.ok(!get('add-account').hidden && !get('add-account').disabled);
+        assert.match(get('accounts-list').textContent, /Chọn từ SePay/);
+        assert.ok(get('sync-btn').hidden);
+        w.toggleBankConfig();
+        assert.equal(get('config-toggle').getAttribute('aria-expanded'), 'true');
+        assert.ok(!get('config-fields').disabled && !get('config-fields').hidden);
+        assert.ok(get('webhook-url').closest('label').hidden);
+        get('sepay-token').value = 'not-saved';
+        w.toggleBankConfig();
+        assert.equal(get('sepay-token').value, '');
+        await w.openBankAccountForm();
+        assert.deepEqual(calls, ['{}']);
+        assert.match(get('discovery-status').textContent, /chưa có tài khoản/);
+        assert.ok(!get('retry').hidden);
+    } finally {
+        w.close();
+    }
+});
+
+test('bank opening editor previews signed amounts, saves the new date and is admin-only', async () => {
+    const w = browser().window;
+    try {
+        const get = (k) => w.document.getElementById('bank-' + k);
+        const store = w.eval('KVStore');
+        store.user.role = 'admin';
+        const account = {
+            id: 'MB',
+            accountNumber: '0001234',
+            bankName: 'MB',
+            branchIds: [],
+            openingVersion: 8,
+            openingBalance: 0,
+            openingDate: '2026-01-01',
+            balance: 30000
+        };
+        const requests = [];
+        store.request = async (url, opts) => {
+            if (url.startsWith('/api/bank/dashboard'))
+                return { accounts: [account], transactions: [] };
+            if (url === '/api/bank/config') return { config: { configured: true } };
+            if (url.startsWith('/api/bank/opening-balance?'))
+                return {
+                    preview: {
+                        version: 8,
+                        balance: 45000,
+                        incoming: 50000,
+                        outgoing: 20000,
+                        count: 2
+                    }
+                };
+            if (url === '/api/bank/opening-balance') {
+                requests.push(JSON.parse(opts.body));
+                return { result: { balance: 20000, version: 9 } };
+            }
+            throw Error(url);
+        };
+        await w.switchBankTab('accounts');
+        assert.match(get('accounts-list').textContent, /Tự tính từ 01\/01\/2026/);
+        const open = get('accounts-list').querySelector('[aria-label^="Sửa số dư"]');
+        await open.onclick();
+        assert.ok(get('opening-date').disabled && get('opening-date-group').hidden);
+        assert.equal(get('opening-amount').value, '45.000');
+        assert.equal(get('opening-total').textContent, '45.000 đ');
+        assert.ok(get('opening-save').disabled);
+        get('opening-amount').value = '5.000.000';
+        assert.deepEqual(JSON.parse(JSON.stringify(w.renderBankOpening())), {
+            mode: 'current',
+            amount: 5000000,
+            expectedBalance: 5000000,
+            statementCount: 2
+        });
+        assert.equal(get('opening-total').textContent, '5.000.000 đ');
+        await w.switchBankOpeningMode('day');
+        assert.ok(!get('opening-date').disabled && !get('opening-date-group').hidden);
+        assert.equal(get('opening-amount').value, '0');
+        assert.equal(get('opening-total').textContent, '30.000 đ');
+        assert.ok(get('opening-save').disabled);
+        get('opening-amount').value = '1.5';
+        await w.saveBankOpening();
+        assert.equal(requests.length, 0);
+        get('opening-date').value = '2026-01-02';
+        get('opening-amount').value = '-10.000';
+        await w.previewBankOpening();
+        assert.equal(get('opening-total').textContent, '20.000 đ');
+        await w.saveBankOpening();
+        assert.deepEqual(requests, [
+            {
+                accountId: 'MB',
+                version: 8,
+                openingDate: '2026-01-02',
+                amount: -10000,
+                expectedBalance: 20000
+            }
+        ]);
+        assert.ok(get('opening-modal').classList.contains('hidden'));
+        store.user.role = 'custom';
+        store.user.permissions = { cashbook: true };
+        await w.switchBankTab('accounts');
+        assert.equal(get('accounts-list').querySelector('button'), null);
+    } finally {
+        w.close();
+    }
+});
+
 test('bank reconciliation limits allocation to the smaller remaining balance and sends the version', async () => {
     const w = browser().window;
     try {
@@ -1830,6 +2098,7 @@ test('POS manual invoice time is visible only with editTime and is sent with the
             state.currentView = 'pos';
             state.posMode = 'counter';
             const t = state.posTabs[state.activePosTab];
+            KVStore.data.products = [{code:'SP001', name:'Garmin', price:100000, branch:getCurrentBranch(), stock:1, status:'active',hasImei:false}];
             t.cart = [{ code: 'SP001', name: 'Garmin', qty: 1, price: 100000, listPrice: 100000, hasImei: false }];
             t.customerGiven = 100000;
         `);
@@ -2952,6 +3221,45 @@ test('warehouse price grid rejects an empty price and keeps other IMEIs unchange
     }
 });
 
+test('POS refreshes a changed non-IMEI list price only after confirmation', async () => {
+    const w = browser().window;
+    try {
+        w.eval(`KVStore.data.products=[{code:'P',name:'Dây',branch:getCurrentBranch(),price:125000,status:'active',stock:2}];
+            state.posTabs[0].cart=[{code:'P',name:'Dây',price:100000,listPrice:100000,qty:2,hasImei:false}];`);
+        const tab = w.eval('state.posTabs[0]');
+        const review = w.reviewPosImeiPrices(tab);
+        assert.equal(tab.cart[0].price, 100000);
+        w.document.getElementById('action-dialog-form').dispatchEvent(new w.Event('submit'));
+        assert.equal(await review, false);
+        assert.equal(tab.cart[0].price, 125000);
+        assert.equal(tab.cart[0].listPrice, 125000);
+        assert.equal(await w.reviewPosImeiPrices(tab), true);
+    } finally {
+        w.close();
+    }
+});
+test('return and exchange previews deduct prior IMEI refunds before rounding', () => {
+    const w = browser().window;
+    try {
+        const item = {
+            code: 'SP',
+            qty: 3,
+            total: 300000,
+            netTotal: 299999,
+            price: 100000,
+            imeiPrices: { I1: 100000, I2: 100000, I3: 100000 }
+        };
+        const inv = { code: 'HD', total: 299999, items: [item] };
+        w.eval(
+            `KVStore.data.returns=[{invoiceCode:'HD',items:[{code:'SP',qty:1,imeis:['I2'],total:100000}]}]`
+        );
+        assert.equal(w.returnLineRefundPreview(inv, item, 1, ['I3']), 99999);
+        assert.equal(w.exchangeReturnLineValue(inv, item, 1, 1, ['I3']), 99999);
+        assert.equal(w.returnLineRefundPreview(inv, item, 2, ['I3', 'I1']), 199999);
+    } finally {
+        w.close();
+    }
+});
 test('POS asks before using a changed stock price and keeps a cashier override', async () => {
     const dom = browser(),
         w = dom.window;
@@ -3787,6 +4095,77 @@ test('PNG with transparency is flattened onto white instead of black', () => {
     }
 });
 
+test('POS settlement retires only the committed request and unlocks rejected drafts', () => {
+    const w = browser().window;
+    try {
+        const userId = w.eval('KVStore.user.id');
+        const branch = w.getCurrentBranch();
+        const counter = w.getPosDraftStorageKey(branch, 'counter');
+        const delivery = w.getPosDraftStorageKey(branch, 'delivery');
+        const tabs = [
+            {
+                id: 1,
+                cart: [{ code: 'SP001', qty: 1, price: 200, listPrice: 200 }],
+                pendingRequestId: 'submitted'
+            },
+            { id: 2, cart: [{ code: 'SP002', qty: 1 }], note: 'giữ lại' }
+        ];
+        const raw = JSON.stringify({ branch, activePosTab: 1, posTabs: tabs });
+        w.sessionStorage.setItem(counter, raw);
+        w.sessionStorage.setItem(delivery, raw);
+        const pending = {
+            userId,
+            requestId: 'submitted',
+            envelope: { type: 'sale', payload: { branch } }
+        };
+        w.settlePosDraft({ ...pending, userId: 'someone-else' });
+        assert.equal(w.sessionStorage.getItem(counter), raw);
+        assert.equal(w.parseStoredPosDraft(branch, 'counter').tabs[0].cart[0].listPrice, 200);
+        w.settlePosDraft(pending);
+        const result = JSON.parse(w.sessionStorage.getItem(counter));
+        assert.equal(result.posTabs[0].cart.length, 0);
+        assert.deepEqual(result.posTabs[1], tabs[1]);
+        assert.equal(w.sessionStorage.getItem(delivery), raw);
+        pending.envelope.type = 'deliverySale';
+        w.settlePosDraft(pending, false);
+        const restored = JSON.parse(w.sessionStorage.getItem(delivery)).posTabs[0];
+        assert.equal(restored.pendingRequestId, undefined);
+        assert.equal(restored.cart.length, 1);
+    } finally {
+        w.close();
+    }
+});
+test('receipt separates COD from debt and requests only the unpaid amount after a transfer', () => {
+    const w = browser().window;
+    try {
+        w.eval("KVStore.data.customers=[{id:'D',name:'Khách',debt:90000}]");
+        const inv = {
+            code: 'TEST',
+            customerId: 'D',
+            customer: 'Khách',
+            total: 100000,
+            paid: 30000,
+            items: [],
+            payments: [{ method: 'transfer', amount: 30000 }]
+        };
+        const cfg = {
+            showCustomer: true,
+            showCustomerDebt: true,
+            showQr: true,
+            customBankAccount: '123'
+        };
+        const node = w.document.createElement('div');
+        node.innerHTML = w.buildReceiptHTML(inv, cfg);
+        assert.match(node.querySelector('#receipt-qr-img').src, /amount=70000&/);
+        assert.equal(node.querySelector('#receipt-total-debt').textContent, '90.000 đ');
+        assert.equal(node.querySelector('#receipt-cust-debt').textContent, '20.000 đ');
+        node.innerHTML = w.buildReceiptHTML({ ...inv, cod: true }, cfg);
+        assert.ok(node.querySelector('#receipt-row-debt').classList.contains('hidden'));
+        assert.doesNotMatch(node.innerHTML, /api\.vietqr\.io/);
+    } finally {
+        w.close();
+    }
+});
 test('Phase 2 UX/UI: Dashboard period selector, persistent starred records, POS draft cart recovery, and table Load More', () => {
     const dom = browser(),
         w = dom.window;
@@ -4796,6 +5175,17 @@ test('UX/UI comprehensive fixes: DOM elements, tablet navigation, stocktake focu
         const select = doc.getElementById('ret-imeis-0');
         assert.equal(select.selectedOptions.length, 1);
         assert.equal(select.selectedOptions[0].value, 'IMEI_B');
+
+        // Missing amounts must not be interpreted as a zero-value sale.
+        const refundBtn = doc.getElementById('ret-submit-btn');
+        assert.ok(refundBtn.disabled);
+        assert.match(doc.getElementById('ret-total-refund').textContent, /đối soát/);
+        w.eval(`
+            KVStore.data.invoices.push({...KVStore.data.invoices[0], id:'INV-02', code:'HD02', total:0, paid:0});
+            openReturnModal('HD02');
+        `);
+        assert.equal(refundBtn.disabled, false);
+        assert.match(doc.getElementById('ret-total-refund').textContent, /^0 đ hoàn tiền/);
 
         // 7. Login screen brand logo is dual-shape DreamsPOS SVG
         const loginScreen = doc.getElementById('login-screen');

@@ -243,28 +243,35 @@ function deliverySearchValues(row) {
     return Array.from(codes);
 }
 
-// Mã khách của hóa đơn theo cùng quy tắc với server (khớp SĐT trước, sau đó tới tên).
-let customerCodeCache = { list: null, size: -1, byPhone: null, byName: null };
+// Match invoice-reader: an explicit null means guest, not a missing legacy ID.
+let customerCodeCache = { list: null, size: -1 };
 function customerCodeOf(row) {
-    if (row?.customerCode) return row.customerCode;
+    if (!row) return '';
+    if (!Object.hasOwn(row, 'customerId') && row.customerCode != null) return row.customerCode;
     const list =
         (typeof KVStore !== 'undefined' && Array.isArray(KVStore.data?.customers)
             ? KVStore.data.customers
             : null) || [];
     if (customerCodeCache.list !== list || customerCodeCache.size !== list.length) {
-        const byPhone = new Map(),
+        const byId = new Map(),
+            byPhone = new Map(),
             byName = new Map();
+        const unique = (map, key, code) => {
+            if (key) map.set(key, map.has(key) ? '' : code);
+        };
         list.forEach((c) => {
-            if (c?.phone && !byPhone.has(c.phone)) byPhone.set(c.phone, c.code);
-            if (c?.name && !byName.has(c.name)) byName.set(c.name, c.code);
+            if (!c) return;
+            if (c.id) byId.set(c.id, c.code);
+            if (c.code === RETAIL_CUSTOMER_CODE) return;
+            unique(byPhone, c.phone, c.code);
+            unique(byName, c.name, c.code);
         });
-        customerCodeCache = { list, size: list.length, byPhone, byName };
+        customerCodeCache = { list, size: list.length, byId, byPhone, byName };
     }
-    return (
-        customerCodeCache.byPhone.get(row?.phone) ||
-        customerCodeCache.byName.get(row?.customer) ||
-        ''
-    );
+    if (Object.hasOwn(row, 'customerId')) return customerCodeCache.byId.get(row.customerId) || '';
+    if (row.phone && row.phone !== 'Tại quầy')
+        return customerCodeCache.byPhone.get(row.phone) || '';
+    return customerCodeCache.byName.get(row.customer) || '';
 }
 
 // Gom giá trị có thể tìm kiếm của một dòng theo từng khóa của bộ lọc nâng cao.
@@ -392,9 +399,54 @@ function getPaymentMethodLabel(method) {
     }
 }
 
+function shipmentBlocksReturn(orders, invoice, cancel = false) {
+    return (orders || []).some(
+        (order) =>
+            ((invoice.id && order.invoiceId === invoice.id) ||
+                (invoice.code && order.invoiceCode === invoice.code)) &&
+            !['cancelled', 'returned'].includes(order.status) &&
+            (cancel ||
+                order.status !== 'delivered' ||
+                (order.codRequested > 0 && order.codStatus !== 'settled'))
+    );
+}
+
+function hasInvoiceAmounts(invoice) {
+    return [invoice?.total, invoice?.paid].every((n) => Number.isSafeInteger(n) && n >= 0);
+}
+
+// Price the cumulative return, then deduct what was actually credited on earlier slips.
+// Full-line returns absorb any historical rounding difference, even on multi-line invoices.
+function cumulativeRefund(net, gross, item, qty, serials, priorLines, priorQty) {
+    const roundShare = (part, whole) => {
+        if (!whole) return 0;
+        const denominator = BigInt(whole);
+        return Number((BigInt(net) * BigInt(part) + denominator / 2n) / denominator);
+    };
+    const bySerial = item.imeiPrices && serials?.length === qty;
+    const serialGross = (list) =>
+        list.reduce((sum, serial) => sum + (item.imeiPrices[serial] ?? item.price ?? 0), 0);
+    const before = bySerial
+        ? serialGross(priorLines.flatMap((line) => line.imeis || []))
+        : priorQty;
+    const basis = bySerial ? gross : item.qty;
+    const credited =
+        priorLines.length && priorLines.every((line) => Number.isSafeInteger(line.total))
+            ? priorLines.reduce((sum, line) => sum + line.total, 0)
+            : roundShare(before, basis);
+    const target =
+        priorQty + qty === item.qty
+            ? net
+            : roundShare(before + (bySerial ? serialGross(serials) : qty), basis);
+    return Math.max(0, Math.min(net, target) - credited);
+}
+
 // Share date semantics with the paginated SQLite reader (no DOM access for supported presets).
 if (typeof module !== 'undefined') {
     module.exports = {
+        shipmentBlocksReturn,
+        hasInvoiceAmounts,
+        cumulativeRefund,
         parseRecordDate,
         matchesDateFilter,
         normalizePaymentMethod,

@@ -521,6 +521,31 @@ const MIGRATIONS = [
                 CREATE INDEX IF NOT EXISTS bank_review_tx ON bank_reconciliation_history(transactionId,id DESC);
             `);
         }
+    },
+    {
+        version: 23,
+        name: 'bank_opening_balances',
+        up(db) {
+            // The most recent entry is effective; a null pair restores the provider balance.
+            db.exec(`
+                CREATE TABLE IF NOT EXISTS bank_opening_balances (
+                    id INTEGER PRIMARY KEY, accountId TEXT NOT NULL,
+                    openingDate TEXT, amount INTEGER,
+                    changedBy TEXT NOT NULL, changedAt TEXT NOT NULL,
+                    CHECK ((openingDate IS NULL) = (amount IS NULL))
+                );
+                CREATE INDEX IF NOT EXISTS bank_opening_account
+                    ON bank_opening_balances(accountId, id DESC);
+            `);
+        }
+    },
+    {
+        version: 24,
+        name: 'bank_current_balance_cutoff',
+        up(db) {
+            // NULL keeps existing start-of-day entries inclusive at midnight.
+            addColumn(db, 'bank_opening_balances', 'currentAt TEXT');
+        }
     }
 ];
 

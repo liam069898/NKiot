@@ -1,6 +1,7 @@
 'use strict';
 const { requirePermission, allowedBranches } = require('./security');
 const { sharedDeviceDetails } = require('./media-validation');
+const { cumulativeRefund, hasInvoiceAmounts, shipmentBlocksReturn } = require('./app-utils');
 const { FALLBACK_BRANCH, RETAIL_CUSTOMER_CODE, generateCode } = require('./constants');
 const fail = (message, status = 422) => {
     throw Object.assign(new Error(message), { status });
@@ -85,6 +86,8 @@ function product(data, code, br) {
 }
 function customerFor(data, inv) {
     if (inv.customerId) return data.customers.find((c) => c.id === inv.customerId);
+    // An explicit null is a guest sale, even if the recipient is a known customer.
+    if (Object.hasOwn(inv, 'customerId')) return null;
     if (!inv.phone || inv.phone === 'Tại quầy') return null;
     const matches = data.customers.filter(
         (c) => c.phone === inv.phone && c.code !== RETAIL_CUSTOMER_CODE
@@ -197,17 +200,6 @@ function lineGrossTotal(item) {
         ? item.total
         : amount((Number(item?.qty) || 0) * (Number(item?.price) || 0));
 }
-function lineGrossForSerials(item, imeis, qty) {
-    if (Array.isArray(imeis) && imeis.length && item?.imeiPrices) {
-        return amount(
-            imeis.reduce(
-                (sum, serial) => sum + amount(item.imeiPrices[serial] ?? item.price ?? 0),
-                0
-            )
-        );
-    }
-    return amount((Number(qty) || 0) * (Number(item?.price) || 0));
-}
 function restoreStock(data, p, qty, imeis = [], receivingTransferId = null) {
     if (p.hasImei) {
         if (
@@ -242,6 +234,19 @@ function averageCost(stock, cost, qty, price) {
     const totalQty = quantity(amount(stock) + quantity(qty));
     const value = BigInt(stock) * BigInt(amount(cost)) + BigInt(qty) * BigInt(amount(price));
     return amount(Number((value + BigInt(totalQty) / 2n) / BigInt(totalQty)));
+}
+// Allocate non-cash first so that any change comes from cash. Use one ordered
+// tender for both goods and shipping, never the first payment as a fee proxy.
+function orderedTender(payments) {
+    const nonCash = [],
+        cash = [];
+    for (const p of payments) {
+        if (!p || typeof p !== 'object') continue;
+        const method = paymentMethod(p.method);
+        const value = amount(p.amount ?? p.value ?? 0);
+        if (value) (method === 'cash' ? cash : nonCash).push({ method, amount: value });
+    }
+    return [...nonCash, ...cash];
 }
 function sale(data, user, input, options = {}) {
     requirePermission(user, options.permission || 'pos');
@@ -342,23 +347,13 @@ function sale(data, user, input, options = {}) {
     let paid = 0;
 
     if (Array.isArray(input.payments) && input.payments.length > 0) {
-        const rawPayments = [];
-        for (const p of input.payments) {
-            if (!p || typeof p !== 'object') continue;
-            const m = paymentMethod(p.method);
-            const a = amount(p.amount ?? p.value ?? 0);
-            if (a > 0) rawPayments.push({ method: m, amount: a });
-        }
-        const totalGiven = rawPayments.reduce((s, p) => s + p.amount, 0);
+        const rawPayments = orderedTender(input.payments);
+        const totalGiven = amount(rawPayments.reduce((s, p) => s + p.amount, 0));
         paid = Math.min(totalGiven, total);
 
         if (paid > 0) {
             let remainingPaid = paid;
-            const nonCash = rawPayments.filter((p) => p.method !== 'cash');
-            const cashList = rawPayments.filter((p) => p.method === 'cash');
-            const sorted = [...nonCash, ...cashList];
-
-            for (const p of sorted) {
+            for (const p of rawPayments) {
                 if (remainingPaid <= 0) break;
                 const alloc = Math.min(p.amount, remainingPaid);
                 if (alloc > 0) {
@@ -395,6 +390,7 @@ function sale(data, user, input, options = {}) {
         bookingVersion: 2,
         payments: finalPayments,
         customerId: retail ? null : cust.id,
+        customerOldDebt: retail ? 0 : (cust.debt ?? 0),
         customer: cust?.name || options.receiverCustomerName || 'Khách lẻ',
         phone: cust?.phone || options.receiverPhone || 'Tại quầy',
         items,
@@ -461,16 +457,48 @@ function lineNet(inv, item) {
     const total = inv.items.reduce((s, i) => s + lineGrossTotal(i), 0);
     return total ? ratio(lineGrossTotal(item), inv.total, total, true) : 0;
 }
+// Reverse only the remaining receipts. An explicit refund method takes precedence.
+function refundAllocations(inv, refund, requested) {
+    const fallback = ['cash', 'transfer', 'card'].includes(inv.paymentMethod)
+        ? inv.paymentMethod
+        : 'cash';
+    if (requested || !refund)
+        return [{ method: paymentMethod(requested || fallback), amount: refund }];
+    const balances = new Map();
+    for (const p of inv.payments || []) {
+        if (!['cash', 'transfer', 'card'].includes(p.method) || !Number.isSafeInteger(p.amount))
+            continue;
+        balances.set(p.method, (balances.get(p.method) || 0) + p.amount);
+    }
+    const allocations = [];
+    let remaining = refund;
+    for (const [method, net] of balances) {
+        const value = Math.min(remaining, net);
+        if (value > 0) allocations.push({ method, amount: value });
+        remaining -= Math.max(0, value);
+        if (!remaining) break;
+    }
+    if (remaining) allocations.push({ method: fallback, amount: remaining });
+    return allocations;
+}
 // `options.settleInCash = false`: không chi quỹ phần tiền hàng trả; caller (đổi hàng) cấn trừ
 // `slip.cashRefund` sang chứng từ thay thế. Chỉ gọi nội bộ, client không bật được cờ này.
-function returnGoods(data, user, input, cancel = false, skipPermCheck = false, options = {}) {
-    if (!skipPermCheck) requirePermission(user, 'invoices');
+function returnGoods(data, user, input, cancel = false, handlingShipment = false, options = {}) {
+    requirePermission(user, handlingShipment ? 'shipping' : 'invoices');
     const settleInCash = options.settleInCash !== false;
     const inv = data.invoices.find((i) => i.id === input.invoiceId || i.code === input.invoiceId);
     if (!inv) fail('Không tìm thấy hóa đơn.');
     branch(data, user, branchOf(inv));
     if (inv.status === 'cancelled') fail('Hóa đơn đã hủy.', 409);
+    if (!handlingShipment && shipmentBlocksReturn(data.delivery_orders, inv, cancel)) {
+        fail(
+            'Hóa đơn gắn với vận đơn. Hãy hủy, nhận hoàn hoặc đối soát COD tại Giao hàng trước.',
+            409
+        );
+    }
     if (!inv.items.length) fail('Hóa đơn cũ thiếu chi tiết; cần đối soát trước khi hủy/trả.');
+    if (!hasInvoiceAmounts(inv))
+        fail('Cần đối soát tổng tiền và số đã trả của hóa đơn trước khi hoàn hàng.');
     const previous = previousReturns(data, inv),
         totals = new Map();
     if (previous.some((r) => r.returnValue == null))
@@ -496,10 +524,10 @@ function returnGoods(data, user, input, cancel = false, skipPermCheck = false, o
             returned = totals.get(row.code) || 0;
         if (qty > item.qty - returned) fail(`Số lượng trả ${row.code} vượt số lượng còn lại.`, 409);
         const p = product(data, item.code, branchOf(inv));
+        const priorLines = previous.flatMap((r) => r.items.filter((i) => i.code === row.code));
         let imeis = [];
         if (p.hasImei || item.hasImei || item.imeis?.length) {
             const sold = item.imeis;
-            const priorLines = previous.flatMap((r) => r.items.filter((i) => i.code === row.code));
             const priorSerials = priorLines.flatMap((i) => i.imeis || []);
             if (
                 !p.hasImei ||
@@ -524,19 +552,23 @@ function returnGoods(data, user, input, cancel = false, skipPermCheck = false, o
         }
         if (!Number.isSafeInteger(item.costPrice) || item.costPrice < 0)
             fail('Thiếu giá vốn lịch sử; cần đối soát trước khi hoàn kho.');
-        const selectedGross = lineGrossForSerials(item, imeis, qty);
+        if (item.imeiPrices)
+            for (const serial of item.imeis || [])
+                amount(item.imeiPrices[serial] ?? item.price ?? 0);
+        const refund = amount(
+            cumulativeRefund(
+                amount(lineNet(inv, item)),
+                lineGrossTotal(item),
+                item,
+                qty,
+                imeis,
+                priorLines,
+                returned
+            )
+        );
         const restoredCost = averageCost(p.stock, p.costPrice, qty, item.costPrice);
         restoreStock(data, p, qty, imeis);
         p.costPrice = restoredCost;
-        const net = lineNet(inv, item),
-            gross = lineGrossTotal(item),
-            refund =
-                item.imeiPrices && imeis.length
-                    ? gross
-                        ? ratio(net, selectedGross, gross, true)
-                        : 0
-                    : ratio(net, returned + qty, item.qty, true) -
-                      ratio(net, returned, item.qty, true);
         value += refund;
         return {
             ...item,
@@ -587,19 +619,18 @@ function returnGoods(data, user, input, cancel = false, skipPermCheck = false, o
         );
     }
     // Phiếu trả lưu dưới dạng tổng tiền hoàn, kèm phần hoàn bằng tiền để đối soát sổ quỹ.
-    const fallbackMethod = ['cash', 'transfer', 'card'].includes(inv.paymentMethod)
-        ? inv.paymentMethod
-        : 'cash';
-    const refundMethod = paymentMethod(input.refundMethod || fallbackMethod);
+    const allocations = refundAllocations(inv, refund, input.refundMethod);
     // Chỉ phần khách đã thực trả (refund) rời khỏi hóa đơn gốc; phần giảm nợ không phải tiền.
     // Đổi hàng: khoản này chuyển sang hóa đơn mới (cấn trừ) thay vì chi ra quỹ.
-    if (Array.isArray(inv.payments) && refund)
-        inv.payments.push({ amount: -refund, method: refundMethod, ...timestamp() });
+    if (Array.isArray(inv.payments) && refund) {
+        for (const part of allocations)
+            inv.payments.push({ amount: -part.amount, method: part.method, ...timestamp() });
+    }
     inv.paid = Math.max(0, inv.paid - refund);
     inv.returnedTotal = already + value;
     inv.hasReturned = !!(previous.length || items.length);
     inv.redPaid = inv.total - inv.returnedTotal > inv.paid;
-    const method = refundMethod,
+    const method = allocations.length > 1 ? 'multi' : allocations[0].method,
         id = code(data, 'TH');
     const slip = {
         id,
@@ -617,6 +648,8 @@ function returnGoods(data, user, input, cancel = false, skipPermCheck = false, o
         cashRefund: refund,
         returnValue: value,
         debtReduction,
+        codReduction,
+        ...(settledValue ? { refundPayments: allocations } : {}),
         refundMethod: methodLabel(method),
         reason: input.reason || '',
         cashier: user.name,
@@ -624,17 +657,19 @@ function returnGoods(data, user, input, cancel = false, skipPermCheck = false, o
         isCancellation: cancel
     };
     if (items.length) data.returns.unshift(slip);
-    voucher(data, {
-        type: 'chi',
-        category: cancel ? 'Hủy hóa đơn' : 'Trả hàng bán',
-        value: settledValue,
-        person: inv.customer,
-        method,
-        branch: branchOf(inv),
-        invoiceId: inv.id,
-        customerId: cust?.id,
-        note: `Hoàn tiền ${id} (${inv.code})`
-    });
+    if (settledValue)
+        for (const part of allocations)
+            voucher(data, {
+                type: 'chi',
+                category: cancel ? 'Hủy hóa đơn' : 'Trả hàng bán',
+                value: part.amount,
+                person: inv.customer,
+                method: part.method,
+                branch: branchOf(inv),
+                invoiceId: inv.id,
+                customerId: cust?.id,
+                note: `Hoàn tiền ${id} (${inv.code})`
+            });
     if (cancel) {
         inv.status = 'cancelled';
         inv.cancelReason = input.reason || '';
@@ -1215,7 +1250,7 @@ function payDebt(data, user, input) {
             (supplier
                 ? i.supplierId === partner.id || i.nccCode === partner.code
                 : i.customerId === partner.id ||
-                  (!i.customerId &&
+                  (!Object.hasOwn(i, 'customerId') &&
                       i.phone === partner.phone &&
                       data.customers.filter((c) => c.phone === partner.phone).length === 1))
     );
@@ -1649,7 +1684,7 @@ function appendDeliveryHistory(data, order, statusCode, statusName, note = '') {
     });
 }
 
-function deliveryOrder(data, user, input) {
+function deliveryOrder(data, user, input, feePayments = null) {
     requirePermission(user, 'shipping');
     const br = branch(data, user, input.branch);
     const invoiceId = text(input.invoiceId, 200);
@@ -1658,6 +1693,8 @@ function deliveryOrder(data, user, input) {
     if (!inv) fail('Không tìm thấy hóa đơn.');
     if (branchOf(inv) !== br) fail('Hóa đơn thuộc chi nhánh khác.', 403);
     if (!inv.cod) fail('Hóa đơn không phải đơn giao hàng.');
+    if (inv.status === 'cancelled' || inv.hasReturned || inv.returnedTotal > 0)
+        fail('Không thể giao hóa đơn đã hủy hoặc trả hàng.', 409);
     const exists = data.delivery_orders.find(
         (o) => o.invoiceId === inv.id && o.status !== 'cancelled'
     );
@@ -1678,7 +1715,7 @@ function deliveryOrder(data, user, input) {
     )
         fail('Mã vận đơn đã dùng cho đơn giao hàng khác.', 409);
 
-    const paymentType = Number(input.paymentType || (carrierType === 'self' ? 3 : 1));
+    let paymentType = Number(input.paymentType || (carrierType === 'self' ? 3 : 1));
     if (![1, 2, 3, 4].includes(paymentType)) fail('Loại vận đơn không hợp lệ.');
     const receiverPhone = text(input.receiverPhone, 200).trim();
     if (!/^[0-9+ -]{6,40}$/.test(receiverPhone)) fail('Số điện thoại người nhận không hợp lệ.');
@@ -1690,8 +1727,11 @@ function deliveryOrder(data, user, input) {
     const productTotal = amount(inv.total, 'Tiền hàng');
     const shippingFeeToCustomer = amount(input.shippingFeeToCustomer ?? 0, 'Phí giao thu khách');
     const shippingPrepaid = amount(input.shippingPrepaid ?? 0, 'Phí giao trả trước');
+    if (shippingPrepaid > shippingFeeToCustomer)
+        fail('Phí giao trả trước vượt phí giao thu khách.');
     const prepaid = amount(inv.paid + shippingPrepaid, 'Tiền đã nhận trước');
     const codRequested = Math.max(0, productTotal + shippingFeeToCustomer - prepaid);
+    if (carrierType === 'viettelpost' && codRequested > 0 && paymentType === 1) paymentType = 3;
     const carrierFee = amount(input.carrierFee ?? 0, 'Cước vận chuyển');
     const carrierName =
         carrierType === 'self'
@@ -1776,18 +1816,27 @@ function deliveryOrder(data, user, input) {
     data.delivery_orders.unshift(record);
 
     if (shippingPrepaid > 0) {
-        const feeMethod = paymentMethod(input.shippingPrepaidMethod || 'transfer');
-        voucher(data, {
-            type: 'thu',
-            category: 'Thu phí giao hàng',
-            value: shippingPrepaid,
-            person: receiverName || inv.customer || 'Khách giao hàng',
-            method: feeMethod,
-            branch: br,
-            invoiceId: inv.id,
-            customerId: inv.customerId,
-            note: `Thu trước phí giao hàng đơn ${id} (${inv.code})`
-        });
+        const parts = feePayments ?? [
+            {
+                method: paymentMethod(input.shippingPrepaidMethod || 'transfer'),
+                amount: shippingPrepaid
+            }
+        ];
+        if (parts.length === 1) record.shippingPrepaidMethod = parts[0].method;
+        else record.shippingPayments = parts;
+        for (const part of parts)
+            voucher(data, {
+                type: 'thu',
+                category: 'Thu phí giao hàng',
+                value: part.amount,
+                time: feePayments ? { time: inv.time, createdAt: inv.createdAt } : undefined,
+                person: receiverName || inv.customer || 'Khách giao hàng',
+                method: part.method,
+                branch: br,
+                invoiceId: inv.id,
+                customerId: inv.customerId,
+                note: `Thu trước phí giao hàng đơn ${id} (${inv.code})`
+            });
     }
 
     if (!Array.isArray(data.delivery_tasks)) data.delivery_tasks = [];
@@ -1857,43 +1906,9 @@ function deliverySale(data, user, input) {
     const rawDiscount = amount(input.discount ?? 0, 'Giảm giá');
     if (!Array.isArray(input.items) || !input.items.length) fail('Giỏ hàng trống.');
 
-    let estimatedSubtotal = 0;
-    for (const row of input.items) {
-        const p = product(data, row.code, br);
-        const qty = quantity(row.qty);
-        if (p.hasImei && Array.isArray(row.imeis)) {
-            estimatedSubtotal += row.imeis.reduce(
-                (sum, serial) => sum + amount(row.imeiPrices?.[serial] ?? imeiSalePrice(p, serial)),
-                0
-            );
-            continue;
-        }
-        const unitPrice =
-            row.salePrice !== undefined && row.salePrice !== p.price
-                ? amount(row.salePrice)
-                : amount(p.price);
-        estimatedSubtotal += unitPrice * qty;
-    }
-    const productTotal = Math.max(0, estimatedSubtotal - rawDiscount);
-
-    let totalUpfront = 0;
-    let upfrontMethod = 'transfer';
-    if (Array.isArray(input.payments) && input.payments.length > 0) {
-        totalUpfront = input.payments.reduce(
-            (sum, p) => sum + (p && typeof p === 'object' ? amount(p.amount ?? p.value ?? 0) : 0),
-            0
-        );
-        const firstMethod = input.payments.find((p) => (p?.amount ?? p?.value ?? 0) > 0)?.method;
-        if (firstMethod) upfrontMethod = paymentMethod(firstMethod);
-    } else {
-        totalUpfront = amount(input.given ?? input.prepaid ?? 0, 'Tiền trả trước');
-        upfrontMethod = paymentMethod(input.paymentMethod || 'transfer');
-    }
-
-    const shippingPrepaid =
-        totalUpfront > productTotal
-            ? Math.min(shippingFeeToCustomer, totalUpfront - productTotal)
-            : 0;
+    const split = Array.isArray(input.payments) && input.payments.length > 0;
+    const given = split ? 0 : amount(input.given ?? input.prepaid ?? 0, 'Tiền trả trước');
+    const upfrontMethod = split ? 'transfer' : paymentMethod(input.paymentMethod || 'transfer');
 
     const inv = sale(
         data,
@@ -1903,7 +1918,7 @@ function deliverySale(data, user, input) {
             items: input.items,
             customerId: input.customerId || null,
             discount: rawDiscount,
-            given: Math.min(totalUpfront, productTotal),
+            given,
             paymentMethod: upfrontMethod,
             payments: Array.isArray(input.payments) ? input.payments : undefined,
             note: input.orderNote !== undefined ? text(input.orderNote, 5000) : input.note || '',
@@ -1919,18 +1934,36 @@ function deliverySale(data, user, input) {
         }
     );
 
-    const delivery = deliveryOrder(data, user, {
-        ...input,
-        branch: br,
-        invoiceId: inv.id,
-        receiverName,
-        receiverPhone,
-        receiverAddress,
-        shippingFeeToCustomer,
-        shippingPrepaid,
-        shippingPrepaidMethod: upfrontMethod,
-        note: text(input.deliveryNote ?? input.note ?? '', 200)
-    });
+    const feePayments = [];
+    let goodsLeft = inv.paid,
+        shippingPrepaid = 0;
+    const tender = split
+        ? orderedTender(input.payments)
+        : [{ amount: given, method: upfrontMethod }];
+    for (const part of tender) {
+        const goods = Math.min(goodsLeft, part.amount);
+        goodsLeft -= goods;
+        const fee = Math.min(shippingFeeToCustomer - shippingPrepaid, part.amount - goods);
+        if (fee) feePayments.push({ method: part.method, amount: fee });
+        shippingPrepaid += fee;
+        if (shippingPrepaid === shippingFeeToCustomer) break;
+    }
+    const delivery = deliveryOrder(
+        data,
+        user,
+        {
+            ...input,
+            branch: br,
+            invoiceId: inv.id,
+            receiverName,
+            receiverPhone,
+            receiverAddress,
+            shippingFeeToCustomer,
+            shippingPrepaid,
+            note: text(input.deliveryNote ?? input.note ?? '', 200)
+        },
+        feePayments
+    );
 
     return { invoice: inv, delivery };
 }
@@ -1944,7 +1977,26 @@ function cancelDeliveryOrder(data, user, input, internal = false) {
     if (order.status === 'cancelled') fail('Đơn giao hàng đã hủy.', 409);
     // Đơn Viettel Post đã gửi sang hãng phải hủy qua hãng trước; chỉ webhook/đối soát nội bộ
     // (internal) mới được hủy trực tiếp để đảo kho/tiền khi hãng xác nhận đã hủy.
-    if (!internal && order.carrierType === 'viettelpost' && order.status === 'submitted')
+    if (
+        !internal &&
+        (data.delivery_tasks || []).some(
+            (t) =>
+                t.deliveryId === order.id &&
+                t.action === 'create_order' &&
+                (['running', 'unknown'].includes(t.status) ||
+                    (t.status === 'pending' && t.attempt > 0))
+        )
+    )
+        fail(
+            'Viettel Post đang xử lý hoặc chưa rõ kết quả tạo vận đơn. Kiểm tra với hãng trước khi hủy.',
+            409
+        );
+    if (
+        !internal &&
+        order.carrierType === 'viettelpost' &&
+        (order.status === 'submitted' ||
+            (order.shipmentCode && (!order.manualShipment || order.vtpVerified)))
+    )
         fail('Đơn đã gửi sang Viettel Post. Hãy hủy qua hãng vận chuyển trước.', 409);
     if (!['confirmed', 'submitted'].includes(order.status))
         fail('Đơn đã bàn giao/đang vận chuyển; dùng nghiệp vụ hoàn hàng.', 409);
@@ -1982,20 +2034,39 @@ function cancelDeliveryOrder(data, user, input, internal = false) {
         );
     }
     if (order.shippingPrepaid > 0) {
-        const refundMethod = ['cash', 'transfer', 'card'].includes(input.refundMethod)
-            ? input.refundMethod
-            : 'transfer';
-        voucher(data, {
-            type: 'chi',
-            category: 'Hoàn phí giao hàng',
-            value: order.shippingPrepaid,
-            person: order.receiverName || inv?.customer || 'Khách giao hàng',
-            method: refundMethod,
-            branch: order.branch,
-            invoiceId: order.invoiceId,
-            customerId: inv?.customerId,
-            note: `Hoàn phí giao trả trước do hủy đơn ${order.code}`
-        });
+        const feeReceipt = data.cashbook.find(
+            (c) => c.invoiceId === order.invoiceId && c.category === 'Thu phí giao hàng'
+        );
+        const originalMethod = ['cash', 'transfer', 'card'].find(
+            (m) => methodLabel(m) === feeReceipt?.method
+        );
+        const parts =
+            !input.refundMethod && order.shippingPayments?.length
+                ? order.shippingPayments
+                : [
+                      {
+                          amount: order.shippingPrepaid,
+                          method:
+                              input.refundMethod ||
+                              order.shippingPrepaidMethod ||
+                              originalMethod ||
+                              'transfer'
+                      }
+                  ];
+        if (parts.reduce((sum, part) => sum + amount(part.amount), 0) !== order.shippingPrepaid)
+            fail('Phí giao trả trước không khớp, cần đối soát trước khi hủy đơn.');
+        for (const part of parts)
+            voucher(data, {
+                type: 'chi',
+                category: 'Hoàn phí giao hàng',
+                value: part.amount,
+                person: order.receiverName || inv?.customer || 'Khách giao hàng',
+                method: paymentMethod(part.method),
+                branch: order.branch,
+                invoiceId: order.invoiceId,
+                customerId: inv?.customerId,
+                note: `Hoàn phí giao trả trước do hủy đơn ${order.code}`
+            });
     }
 
     appendDeliveryHistory(
@@ -2024,6 +2095,7 @@ function updateDeliveryOrderStatus(data, user, input) {
         fail('Đơn giao hàng đã kết thúc, không thể chuyển trạng thái.', 409);
 
     const nextStatus = text(input.status, 40);
+    if (order.returnRequestId) fail('Hãy xử lý yêu cầu chuyển hoàn qua Viettel Post trước.', 409);
     // Máy trạng thái chặt: không cho nhảy bước, không cho lùi trạng thái cuối.
     const allowedTransitions = {
         confirmed: ['handed_over'],
@@ -2049,7 +2121,7 @@ function updateDeliveryOrderStatus(data, user, input) {
     const metaMap = {
         handed_over: { code: 200, label: 'Đã bàn giao kiện hàng đi giao' },
         delivered: { code: 501, label: 'Giao hàng thành công cho người nhận' },
-        returning: { code: 505, label: 'Đơn đang chuyển hoàn về cửa hàng' }
+        returning: { code: 504, label: 'Đơn đang chuyển hoàn về cửa hàng' }
     };
     const meta = metaMap[nextStatus];
     appendDeliveryHistory(data, order, meta.code, meta.label, text(input.note, 200));
@@ -2070,6 +2142,7 @@ function returnDeliveryOrder(data, user, input) {
     branch(data, user, order.branch);
     if (order.status === 'cancelled') fail('Đơn giao hàng đã hủy.', 409);
     if (order.status === 'returned') fail('Đơn giao hàng đã nhận hoàn kho trước đó.', 409);
+    if (order.returnRequestId) fail('Chờ hãng xác nhận chuyển hoàn trước khi nhập kho.', 409);
     if (!['handed_over', 'returning', 'delivered'].includes(order.status))
         fail('Đơn chưa bàn giao; hãy dùng chức năng Hủy đơn.', 409);
 
@@ -2152,21 +2225,68 @@ function settleDeliveryCodOrder(data, user, input) {
     const codRec = (data.delivery_cod_records || []).find((c) => c.deliveryId === order.id);
     if (order.codStatus === 'settled' || codRec?.status === 'settled')
         fail('Đơn giao hàng đã được đối soát COD trước đó.', 409);
+    if (order.returnRequestId) fail('Đơn đang chờ xử lý yêu cầu chuyển hoàn.', 409);
+    const carrier = order.carrierType !== 'self';
+    const disputed =
+        order.codStatus === 'disputed' ||
+        codRec?.status === 'disputed' ||
+        (carrier && codRec?.codCollected > 0 && codRec.codCollected !== order.codRequested);
+    const reason = text(input.resolutionReason, 200).trim();
+    if (
+        disputed &&
+        (user.role !== 'admin' || !reason || input.reportedAmount !== codRec?.codCollected)
+    )
+        fail(
+            'COD chênh lệch. Quản trị viên cần kiểm tra số hãng báo và ghi lý do trước khi đối soát.',
+            409
+        );
+    const inv = (data.invoices || []).find(
+        (i) => i.id === order.invoiceId || i.code === order.invoiceCode
+    );
+    if (
+        !inv ||
+        inv.status === 'cancelled' ||
+        !codRec ||
+        codRec.status === 'cancelled' ||
+        codRec.codRequested !== order.codRequested ||
+        !hasInvoiceAmounts(inv)
+    )
+        fail('Hóa đơn hoặc bản ghi COD không khớp. Cần đối chiếu trước khi thu.', 409);
+    const goodsDue = Math.max(0, inv.total - (inv.returnedTotal || 0) - inv.paid);
+    const feeDue = Math.max(0, (order.shippingFeeToCustomer || 0) - (order.shippingPrepaid || 0));
+    if (goodsDue + feeDue !== order.codRequested)
+        fail(
+            'COD không khớp tiền hàng và phí giao còn phải thu. Cần đối chiếu trước khi thu.',
+            409
+        );
 
     const settledAmount =
         input.settlementAmount !== undefined
             ? amount(input.settlementAmount, 'Tiền đối soát COD')
             : amount(order.codRequested, 'Tiền thu hộ COD');
     if (settledAmount <= 0) fail('Số tiền đối soát phải lớn hơn 0.');
+    if (settledAmount !== order.codRequested)
+        fail('Số tiền đối soát phải bằng số tiền COD cần thu. Kiểm tra lại vận đơn.');
     const method = paymentMethod(input.method || 'transfer');
     const now = new Date().toISOString();
 
     if (codRec) {
-        codRec.codCollected = order.codRequested;
+        if (!carrier) codRec.codCollected = settledAmount;
         codRec.settlementAmount = settledAmount;
         codRec.status = 'settled';
         codRec.settledAt = now;
-        codRec.note = text(input.note, 200);
+        const resolution = disputed
+            ? `Xử lý lệch COD (${user.id}): ${reason}`
+            : text(input.note, 200);
+        codRec.note = [codRec.note, resolution].filter(Boolean).join(' — ');
+        if (disputed)
+            order.codResolution = {
+                reportedAmount: codRec.codCollected,
+                settledAmount,
+                reason,
+                userId: user.id,
+                time: now
+            };
         codRec.updatedAt = now;
     }
     order.codStatus = 'settled';
@@ -2174,18 +2294,11 @@ function settleDeliveryCodOrder(data, user, input) {
     if (order.status === 'handed_over') order.status = 'delivered';
     order.updatedAt = now;
 
-    const inv = (data.invoices || []).find(
-        (i) => i.id === order.invoiceId || i.code === order.invoiceCode
-    );
-    if (inv && inv.status !== 'cancelled') {
-        const goodsDue = Math.max(0, inv.total - (inv.returnedTotal || 0) - inv.paid);
-        const appliedToGoods = Math.min(settledAmount, goodsDue);
-        if (appliedToGoods > 0) {
-            inv.paid = amount(inv.paid + appliedToGoods);
-            inv.redPaid = inv.total - (inv.returnedTotal || 0) > inv.paid;
-            if (!Array.isArray(inv.payments)) inv.payments = [];
-            inv.payments.push({ amount: appliedToGoods, method, ...timestamp() });
-        }
+    if (goodsDue > 0) {
+        inv.paid = amount(inv.paid + goodsDue);
+        inv.redPaid = false;
+        if (!Array.isArray(inv.payments)) inv.payments = [];
+        inv.payments.push({ amount: goodsDue, method, ...timestamp() });
     }
 
     voucher(data, {
@@ -2207,7 +2320,9 @@ function settleDeliveryCodOrder(data, user, input) {
         order,
         600,
         `Đã đối soát COD: ${settledAmount.toLocaleString('vi-VN')} đ (${methodLabel(method)})`,
-        text(input.note, 200)
+        disputed
+            ? `Hãng báo ${codRec.codCollected}đ. ${user.name || user.id}: ${reason}`
+            : text(input.note, 200)
     );
     recordActivity(data, {
         type: 'delivery',
@@ -2251,7 +2366,7 @@ function exchangeSale(data, user, input) {
             reason: (input.reason || 'Đổi hàng').slice(0, 500)
         },
         false,
-        true,
+        false,
         { settleInCash: false }
     );
 

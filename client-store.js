@@ -288,6 +288,8 @@ const KVStore = {
                         tab.delivery = createDefaultDeliverySpec();
                     }
                     delete tab.branch;
+                    delete tab.copiedFrom;
+                    tab.invoiceTime = '';
                     delete tab.pendingRequestId;
                 }
             }
@@ -305,11 +307,18 @@ const KVStore = {
                     `minikiot.rejected.${pending.userId}.${pending.requestId}`,
                     JSON.stringify(recovery)
                 );
+                if (typeof settlePosDraft === 'function') settlePosDraft(pending, false);
                 localStorage.removeItem(key);
                 this._volatilePending.delete(pending.requestId);
                 if (typeof state !== 'undefined') {
-                    const tab = state.posTabs.find((t) => t.pendingRequestId === pending.requestId);
-                    if (tab) delete tab.pendingRequestId;
+                    for (const tabs of [
+                        state.posTabs,
+                        state._counterTabsBucket?.tabs,
+                        state._deliveryTabsBucket?.tabs
+                    ]) {
+                        const tab = tabs?.find((t) => t.pendingRequestId === pending.requestId);
+                        if (tab) delete tab.pendingRequestId;
+                    }
                 }
                 this.adopt(await this.request('/api/data'));
             } else {
