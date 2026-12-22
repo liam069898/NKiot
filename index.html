@@ -1819,9 +1819,41 @@
             #view-bank > * {flex:none;min-width:0}
             :is(#view-bank,#bank-reconcile-modal) [hidden]{display:none!important}
             #bank-reconcile-modal,#bank-account-modal {z-index:145}
-            #bank-account-modal > div {max-height:90dvh;overflow:auto;overflow-wrap:anywhere}
-            #bank-account-branches label {min-height:40px}
-            #bank-account-branches input {width:17px;height:17px;flex-shrink:0}
+            #bank-account-modal [hidden]{display:none!important}
+            #bank-account-modal form {width:min(100%,570px);max-height:92dvh;display:flex;flex-direction:column;padding:0}
+            #bank-account-modal .bank-body {min-height:0;overflow:auto;padding:16px;overscroll-behavior:contain}
+            #bank-account-modal .bank-line {padding:10px 16px;flex:none}
+            #bank-account-modal .bank-line:first-child {border-top:none;border-bottom:1px solid #dce3ea}
+            #bank-account-modal h2 {margin:0;font-size:16px}
+            #bank-account-modal fieldset {min-width:0}
+            #bank-account-modal legend {font-size:13px;font-weight:650;margin-bottom:6px}
+            #bank-account-modal input[type=checkbox]{width:17px;height:17px;flex:none;margin:0;accent-color:#a73e12}
+            #bank-account-modal input:not([type=checkbox]) {min-height:40px;padding:8px 10px;border:1px solid #cbd5df;border-radius:6px;min-width:0}
+            #bank-account-modal label {display:flex;gap:10px;align-items:center;min-height:44px;padding:8px;cursor:pointer}
+            #bank-account-modal label:has(input:checked) {background:#fff5ee;color:#873411}
+            #bank-account-modal label:has(input:disabled){cursor:default;color:#657589;background:#f8fafc}
+            #bank-account-modal label:hover:has(input:enabled:not(:checked)){background:#f6f8fa}
+            #bank-accounts-panel .bank-panel-title {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;margin-bottom:8px}
+            #bank-accounts-panel .bank-panel-title h2 {margin:0}
+            #bank-accounts-panel .bank-tab {flex:none}
+            #bank-accounts-panel #bank-add-account {color:white;background:#a73e12;border-color:#a73e12}
+            #bank-accounts-panel #bank-add-account:hover {background:#8d340e}
+            #bank-accounts-list:empty {display:none}
+            #bank-config-fields {margin-top:12px;border-top:1px solid #e4e9ef}
+            #bank-config-fields label {overflow-wrap:anywhere}
+            #bank-accounts-panel:has(#bank-config[hidden]) {grid-template-columns:1fr}
+            #bank-picks:not(:empty),#bank-account-branches {border:1px solid #dce3ea;border-radius:7px;overflow:hidden}
+            #bank-picks label+label {border-top:1px solid #e4e9ef}
+            #bank-picks label span {flex:1;min-width:0;font-variant-numeric:tabular-nums}
+            #bank-picks small {margin:1px 0 0}
+            #bank-picks label>small {text-align:right;max-width:38%}
+            #bank-branch-group {margin-top:16px}
+            #bank-account-branches {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}
+            #bank-account-submit {background:#a73e12;color:white;border:0}
+            #bank-account-modal #bank-account-error,#bank-config-status[data-error] {color:#b91c1c}
+            #bank-account-error:empty {display:none}
+            #bank-account-modal #bank-account-count {margin:0;color:#526579;font-size:12px;flex:1 1 80px}
+            @media(max-width:480px){#bank-account-modal {padding:8px}#bank-account-modal :is(.bank-line,.bank-body){padding:12px}#bank-account-modal .bank-line {gap:4px}#bank-account-modal .bank-tab{flex:none}}
             .bank-sheet {background:white;border:1px solid #dce3ea;border-radius:8px;padding:16px;min-width:0;font-size:13px;color:#19344e;overflow-wrap:anywhere}
             .bank-sheet h2 {font-size:15px;line-height:1.4;font-weight:650;margin-bottom:8px}
             .bank-sheet p,#bank-sync-status,#bank-shared,.bank-sheet small {display:block;color:#526579;font-size:12px;line-height:1.5;margin:4px 0}
@@ -1870,6 +1902,30 @@
             #bank-reconcile-submit {color:white;background:#a73e12;margin-left:auto;border:0}
             #bank-reconcile-error {color:#b91c1c}
             #bank-ignore {flex:none;text-align:left}
+            .bank-balance {text-align:right; font-variant-numeric:tabular-nums}
+            .bank-account-actions {display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+            #bank-opening-modal {z-index:145;padding:12px}
+            #bank-opening-modal [hidden] {display:none!important}
+            #bank-opening-modal form {width:min(100%,480px);max-height:92dvh;overflow:auto;padding:0}
+            #bank-opening-modal .bank-body {padding:16px 18px}
+            #bank-opening-modal h2 {margin:0;font-size:16px}
+            #bank-opening-modal label {display:block;font-weight:600;margin:14px 0 6px}
+            #bank-opening-options {display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin-top:14px;background:#f1f5f9;border-radius:8px}
+            #bank-opening-options button {min-width:0;padding:5px;color:#475569;font-size:13px;font-weight:600;border-radius:6px;border:1px solid transparent}
+            #bank-opening-options button[aria-pressed=true] {background:white;color:#92370e;border-color:#efc0a3}
+            #bank-opening-modal input {min-height:44px;min-width:0;max-width:100%;padding:8px 10px;border:1px solid #cbd5df;border-radius:6px;font-size:16px;font-variant-numeric:tabular-nums;background:white}
+            #bank-opening-modal :focus-visible {outline:2px solid #b44112;outline-offset:1px}
+            #bank-opening-modal button {min-height:42px;flex:none}
+            #bank-opening-modal button:disabled {opacity:.55;cursor:default}
+            #bank-opening-preview {border-top:1px solid #dae2eb;margin-top:16px;padding-top:8px;font-variant-numeric:tabular-nums}
+            #bank-opening-preview div {display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:4px 0}
+            #bank-opening-preview dd {margin-left:auto;font-weight:600}
+            #bank-opening-preview div:last-child {font-size:15px;font-weight:650;margin-top:4px}
+            #bank-opening-modal .bank-line {position:sticky;bottom:0;background:white;justify-content:flex-end;padding:8px 16px}
+            #bank-opening-save {color:white;background:#a73e12;border:0}
+            #bank-opening-remove {margin-right:auto;color:#ac231a}
+            #bank-opening-modal #bank-opening-error {color:#b91c1c}
+            @media(max-width:600px){.bank-account-actions{width:100%;justify-content:space-between;border-top:1px solid #f1f5f9}#bank-opening-modal .bank-line{gap:4px;padding-inline:10px}#bank-opening-modal .bank-body{padding:12px}}
             @media(max-width:960px){
                 .bank-columns {grid-template-columns:minmax(0,1fr)}
                 #bank-kpis {grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -6421,7 +6477,6 @@
                     <div class="flex flex-wrap items-center gap-2">
                         <button class="bank-tab" type="button" onclick="renderBankWorkspace()">Tải lại</button>
                         <button id="bank-sync-btn" hidden type="button" onclick="syncBankTransactions()" class="bank-tab">Đồng bộ ngay</button>
-                        <button id="bank-add-account" hidden type="button" onclick="openBankAccountForm()" class="bank-tab active">+ Thêm tài khoản</button>
                     </div>
                 </div>
                 <div class="bank-nav" role="group" aria-label="Khu vực ngân hàng">
@@ -6452,19 +6507,90 @@
                         <div class="bank-line"><span id="bank-count" role="status"></span><div><button id="bank-prev" class="bank-link">Trang trước</button> <button id="bank-next" class="bank-link">Trang sau</button></div></div>
                     </section>
                     <section id="bank-accounts-panel" class="bank-columns" hidden>
-                        <div class="bank-sheet"><h2>Tài khoản ngân hàng</h2><div id="bank-accounts-list"></div></div>
+                        <div class="bank-sheet">
+                            <div class="bank-panel-title">
+                                <h2>Tài khoản ngân hàng</h2>
+                                <button id="bank-add-account" hidden type="button" onclick="openBankAccountForm()" class="bank-tab" aria-haspopup="dialog">Chọn từ SePay</button>
+                            </div>
+                            <div id="bank-accounts-list"></div>
+                        </div>
                         <form id="bank-config" class="bank-sheet" hidden onsubmit="event.preventDefault();saveBankConfig()">
-                            <h2>Kết nối SePay</h2><p id="bank-config-status" role="status"></p>
-                            <label>API Token để đồng bộ lịch sử<input id="bank-sepay-token" type="password" autocomplete="new-password"></label>
-                            <label>API Key nhận webhook<input id="bank-sepay-secret" type="password" autocomplete="new-password"></label>
-                            <p>Để trống để giữ khóa đã lưu. Trên SePay, chọn JSON, xác thực API Key và cả hai chiều tiền vào, tiền ra.</p>
-                            <label>URL webhook (cần HTTPS công khai)<input id="bank-webhook-url" readonly onclick="this.select()"></label>
-                            <button type="submit" class="bank-tab active">Lưu cấu hình</button>
+                            <div class="bank-panel-title">
+                                <h2>SePay</h2>
+                                <button id="bank-config-toggle" type="button" class="bank-link" hidden aria-controls="bank-config-fields" aria-expanded="false" onclick="toggleBankConfig()">Đổi cấu hình</button>
+                            </div>
+                            <p id="bank-config-status" role="status"></p>
+                            <fieldset id="bank-config-fields" hidden disabled>
+                                <label>API Token SePay<input id="bank-sepay-token" type="password" autocomplete="new-password" aria-describedby="bank-token-help bank-config-status"></label>
+                                <p id="bank-token-help">Lấy Token từ Cấu hình công ty → API Access trên SePay.</p>
+                                <label>API Key nhận webhook (tùy chọn)<input id="bank-sepay-secret" type="password" autocomplete="new-password"></label>
+                                <p>Để trống để giữ khóa đã lưu. Trên SePay, chọn JSON, xác thực API Key và cả hai chiều tiền vào, tiền ra.</p>
+                                <label>URL webhook (cần HTTPS công khai)<input id="bank-webhook-url" readonly onclick="this.select()"></label>
+                                <p id="bank-webhook-help" hidden>SePay không gửi được tới localhost. Webhook cần URL HTTPS công khai, còn đồng bộ lịch sử chỉ cần API Token.</p>
+                                <button type="submit" class="bank-tab active">Lưu cấu hình</button>
+                            </fieldset>
                         </form>
                     </section>
                 </div>
             </main>
-            <div id="bank-account-modal" class="kv-modal hidden fixed inset-0 bg-black/40 z-[140] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="bank-account-title"><div class="bg-white rounded-2xl w-full max-w-lg p-5 space-y-3"><div class="flex justify-between"><h2 id="bank-account-title" class="font-bold">Thêm tài khoản ngân hàng</h2><button type="button" onclick="closeBankAccountForm()" aria-label="Đóng">×</button></div><label class="block text-sm font-semibold">Tên gợi nhớ<input id="bank-account-label" class="w-full border rounded-xl px-3 py-2 mt-1" placeholder="Tài khoản bán hàng"></label><label class="block text-sm font-semibold">Số tài khoản<input id="bank-account-number" class="w-full border rounded-xl px-3 py-2 mt-1"></label><label class="block text-sm font-semibold">Tên ngân hàng<input id="bank-account-bank" class="w-full border rounded-xl px-3 py-2 mt-1" placeholder="Vietcombank"></label><label class="block text-sm font-semibold">Mã tài khoản SePay<input id="bank-account-provider-id" class="w-full border rounded-xl px-3 py-2 mt-1"></label><fieldset><legend class="text-sm font-semibold">Chi nhánh sử dụng</legend><div id="bank-account-branches" class="grid grid-cols-2 gap-2 mt-1"></div></fieldset><div class="flex justify-end gap-2"><button type="button" onclick="closeBankAccountForm()" class="glass-btn-secondary px-3 py-2 rounded-xl">Hủy</button><button type="button" onclick="saveBankAccount()" class="glass-btn-primary text-white px-3 py-2 rounded-xl">Lưu tài khoản</button></div></div></div>
+            <div id="bank-account-modal" class="kv-modal hidden fixed inset-0 bg-black/40 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="bank-account-title">
+                <form class="bank-sheet" onsubmit="event.preventDefault();saveBankAccount()">
+                    <div class="bank-line"><h2 id="bank-account-title">Chọn tài khoản SePay</h2><button type="button" class="bank-link" onclick="closeBankAccountForm()">Đóng</button></div>
+                    <div class="bank-body">
+                        <p id="bank-account-error" role="alert" tabindex="-1"></p>
+                        <fieldset id="bank-remote">
+                            <legend>Tài khoản trên SePay</legend>
+                            <p id="bank-discovery-status" role="status"></p>
+                            <button type="button" class="bank-link" id="bank-retry" hidden onclick="openBankAccountForm()">Tải lại danh sách</button>
+                            <div id="bank-picks" onchange="refreshBankSelection()"></div>
+                            <p id="bank-repair-note" hidden>Cập nhật mã sẽ giữ nguyên tên gợi nhớ, chi nhánh, sao kê và liên kết với Sổ quỹ.</p>
+                        </fieldset>
+                        <fieldset id="bank-branch-group" hidden>
+                            <legend>Chi nhánh sử dụng</legend>
+                            <div id="bank-account-branches" onchange="refreshBankSelection()"></div>
+                            <p>Áp dụng cho tất cả tài khoản mới được chọn. Để phân quyền khác nhau, hãy liên kết từng nhóm riêng.</p>
+                        </fieldset>
+                    </div>
+                    <div class="bank-line">
+                        <span id="bank-account-count" role="status"></span>
+                        <button type="button" class="bank-link" onclick="closeBankAccountForm()">Hủy</button>
+                        <button id="bank-account-submit" type="submit" class="bank-tab" disabled>Liên kết</button>
+                    </div>
+                </form>
+            </div>
+            <div id="bank-opening-modal" class="kv-modal hidden fixed inset-0 bg-black/40 flex items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="bank-opening-title">
+                <form class="bank-sheet" onsubmit="event.preventDefault();saveBankOpening()">
+                    <div class="bank-body">
+                        <h2 id="bank-opening-title">Chỉnh sửa số dư</h2>
+                        <p id="bank-opening-account"></p>
+                        <div id="bank-opening-options" role="group" aria-label="Cách nhập số dư">
+                            <button id="bank-opening-current" type="button" aria-pressed="true" onclick="switchBankOpeningMode('current')">Số dư hiện tại</button>
+                            <button id="bank-opening-day" type="button" aria-pressed="false" onclick="switchBankOpeningMode('day')">Số dư đầu ngày</button>
+                        </div>
+                        <div id="bank-opening-date-group" hidden>
+                            <label for="bank-opening-date">Ngày bắt đầu</label>
+                            <input id="bank-opening-date" type="date" required disabled aria-describedby="bank-opening-guide" onchange="previewBankOpening()">
+                        </div>
+                        <label id="bank-opening-label" for="bank-opening-amount">Số dư hiện tại (đ)</label>
+                        <input id="bank-opening-amount" type="text" inputmode="numeric" autocomplete="off" required placeholder="Ví dụ: 10.000.000" aria-describedby="bank-opening-guide bank-opening-error" oninput="renderBankOpening()" onblur="formatBankOpening()">
+                        <p id="bank-opening-guide"></p>
+                        <p id="bank-opening-status" role="status"></p>
+                        <dl id="bank-opening-preview" hidden>
+                            <div id="bank-opening-in-row"><dt>Tiền vào</dt><dd id="bank-opening-in" class="bank-money-in"></dd></div>
+                            <div id="bank-opening-out-row"><dt>Tiền ra</dt><dd id="bank-opening-out" class="bank-money-out"></dd></div>
+                            <div><dt>Số dư sau khi lưu</dt><dd id="bank-opening-total" aria-live="polite"></dd></div>
+                        </dl>
+                        <p>Chỉ thay đổi số dư hiển thị trên NKiot. Không thay đổi tài khoản ngân hàng hay tạo phiếu thu chi.</p>
+                        <p id="bank-opening-error" role="alert" tabindex="-1"></p>
+                        <button id="bank-opening-retry" hidden type="button" class="bank-link" onclick="previewBankOpening()">Tính lại</button>
+                    </div>
+                    <div class="bank-line">
+                        <button id="bank-opening-remove" hidden type="button" class="bank-link" onclick="saveBankOpening(true)">Bỏ mốc</button>
+                        <button type="button" class="bank-link" onclick="closeModalWithCheck('bank-opening-modal')">Hủy</button>
+                        <button id="bank-opening-save" type="submit" class="bank-tab" disabled>Lưu số dư</button>
+                    </div>
+                </form>
+            </div>
             <div id="bank-reconcile-modal" class="kv-modal hidden fixed inset-0 bg-black/40 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="bank-reconcile-title">
                 <form class="bank-sheet" onsubmit="event.preventDefault();submitBankAllocation()">
                     <div class="bank-line"><h2 id="bank-reconcile-title">Đối soát giao dịch</h2><button class="bank-link" type="button" onclick="closeBankReconcileModal()">Đóng</button></div>
@@ -11085,6 +11211,7 @@
                         </div>
                         <span
                             id="ret-total-refund"
+                            role="status"
                             class="font-bold text-[15px] sm:text-[16px] text-rose-600 tabular-nums"
                             >0 đ</span
                         >
@@ -11103,6 +11230,7 @@
                     </button>
                     <button
                         id="ret-submit-btn"
+                        aria-describedby="ret-total-refund"
                         type="button"
                         onclick="submitReturnGoods()"
                         class="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold text-[13px] inline-flex items-center gap-1.5 shadow-xs transition"

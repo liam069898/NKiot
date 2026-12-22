@@ -634,6 +634,34 @@ test('partial return then cancel refunds only remainder', () => {
     assert.equal(d.products[0].stock, 3);
     assert.throws(() => command('cancel', { invoiceId: inv.id }));
 });
+test('cancellation reverses the remaining balance of each tender after a partial return', () => {
+    const inv = sell({
+        items: [{ code: 'SP', qty: 3 }],
+        payments: [
+            { method: 'transfer', amount: 150000 },
+            { method: 'card', amount: 100000 },
+            { method: 'cash', amount: 50000 }
+        ]
+    });
+    command('return', {
+        invoiceId: inv.id,
+        items: [{ code: 'SP', qty: 1, imeis: ['I1'] }],
+        refundMethod: 'transfer'
+    });
+    const cancelled = command('cancel', { invoiceId: inv.id }).result;
+    assert.equal(cancelled.totalRefund, 200000);
+    assert.equal(cancelled.refundMethod, 'Nhiều hình thức');
+    const data = db.getAllData();
+    for (const method of ['Chuyển khoản', 'Tiền mặt', 'Thẻ']) {
+        const vouchers = data.cashbook.filter((v) => v.invoiceId === inv.id && v.method === method);
+        assert.ok(vouchers.length > 1);
+        assert.equal(
+            vouchers.reduce((sum, v) => sum + (v.type === 'thu' ? v.amount : -v.amount), 0),
+            0
+        );
+    }
+    assert.equal(data.invoices[0].paid, 0);
+});
 test('customer id prevents cancellation against another customer with same name', () => {
     const d = db.getAllData();
     d.customers.unshift({
@@ -1490,6 +1518,37 @@ test('deterministic fuzz keeps stock, serials and failed commands consistent', (
         assert.equal(after.imeis.length, after.stock);
         assert.equal(new Set(after.imeis).size, after.imeis.length);
     }
+});
+test('IMEI discount rounding is cumulative per line even before a second product is returned', () => {
+    const data = db.getAllData();
+    data.products.push({
+        ...data.products[0],
+        id: 'B2',
+        code: 'B2',
+        hasImei: false,
+        imeis: [],
+        stock: 1
+    });
+    db.saveAllData(data);
+    const inv = sell({
+        items: [
+            { code: 'SP', qty: 3 },
+            { code: 'B2', qty: 1 }
+        ],
+        discount: 2,
+        given: 400000
+    });
+    const amounts = ['I2', 'I3', 'I1'].map(
+        (serial) =>
+            command('return', {
+                invoiceId: inv.id,
+                items: [{ code: 'SP', qty: 1, imeis: [serial] }]
+            }).result.totalRefund
+    );
+    assert.deepEqual(amounts, [100000, 99999, 100000]);
+    const rest = command('cancel', { invoiceId: inv.id }).result;
+    assert.equal(rest.totalRefund, 99999);
+    assert.equal(db.getAllData().invoices[0].paid, 0);
 });
 test('discount rounding remains exact across partial returns of a large invoice', () => {
     const data = db.getAllData();
@@ -2745,6 +2804,261 @@ test('delivery order books COD without customer debt and enforces one active shi
     );
 });
 
+function selfDeliveryForReview(overrides = {}) {
+    return command('deliverySale', {
+        branch: 'A',
+        carrierType: 'self',
+        receiverName: 'Người nhận',
+        receiverPhone: '0987654321',
+        receiverAddress: 'Quận 1',
+        items: [{ code: 'SP', qty: 1, imeis: ['I1'] }],
+        ...overrides
+    }).result;
+}
+
+test('delivery fees and goods receipts use the same backdated timestamp', () => {
+    const { invoice } = selfDeliveryForReview({
+        time: '2024-02-29T15:05',
+        given: 115000,
+        shippingFeeToCustomer: 15000
+    });
+    const receipts = db.getAllData().cashbook.filter((v) => v.invoiceId === invoice.id);
+    assert.equal(receipts.length, 2);
+    assert.ok(
+        receipts.every((v) => v.time === '29/02/2024 15:05' && v.createdAt === invoice.createdAt)
+    );
+});
+
+test('COD settlement rechecks the invoice even if both shipping records were edited together', () => {
+    const {
+        delivery: { id }
+    } = selfDeliveryForReview({ shippingFeeToCustomer: 15000, given: 20000 });
+    command('updateDeliveryStatus', { id, status: 'handed_over' });
+    const d = db.getDb();
+    d.prepare('UPDATE delivery_orders SET codRequested=60000 WHERE id=?').run(id);
+    d.prepare('UPDATE delivery_cod_records SET codRequested=60000 WHERE deliveryId=?').run(id);
+    const before = db.getAllData();
+    assert.throws(
+        () => command('settleDeliveryCod', { id, settlementAmount: 60000 }),
+        /không khớp/
+    );
+    assert.deepEqual(db.getAllData(), before);
+});
+
+test('carrier discrepancy requires explicit resolution and preserves the reported amount and note', () => {
+    const {
+        delivery: { id }
+    } = selfDeliveryForReview({
+        carrierType: 'viettelpost',
+        manualShipment: true,
+        shipmentCode: 'VP-DIFF'
+    });
+    deliveryService.handleWebhook({
+        ORDER_NUMBER: 'VP-DIFF',
+        ORDER_STATUS: 501,
+        MONEY_COLLECTION: 90000
+    });
+    const before = db.getAllData();
+    assert.equal(before.delivery_cod_records[0].status, 'disputed');
+    const resolve = (extra) =>
+        command('settleDeliveryCod', { id, settlementAmount: 100000, ...extra });
+    assert.throws(() => resolve({}), { status: 409 });
+    assert.throws(() => resolve({ resolutionReason: 'Kiểm tra', reportedAmount: 1 }), {
+        status: 409
+    });
+    assert.deepEqual(db.getAllData(), before);
+    resolve({ resolutionReason: 'Đã nhận đủ qua ngân hàng', reportedAmount: 90000 });
+    const after = db.getAllData();
+    const rec = after.delivery_cod_records[0];
+    assert.equal(rec.codCollected, 90000);
+    assert.equal(rec.settlementAmount, 100000);
+    assert.ok(rec.note.includes(before.delivery_cod_records[0].note));
+    assert.equal(after.delivery_orders[0].codResolution.userId, admin.id);
+    assert.equal(after.cashbook.length, 1);
+    assert.throws(() => resolve({}), { status: 409 });
+});
+
+test('VTP create reads items from SQLite, blocks cancellation in flight and preserves a faster webhook', async (t) => {
+    const client = require('../viettelpost-client');
+    t.mock.method(client, 'enabled', () => true);
+    t.mock.method(client, 'availableServices', async () => [{ code: 'VCN', price: 1000 }]);
+    const {
+        delivery: { id }
+    } = selfDeliveryForReview({
+        carrierType: 'viettelpost',
+        items: [{ code: 'SP', qty: 2, imeis: ['I1', 'I2'] }]
+    });
+    let sent, cancelError;
+    t.mock.method(client, 'createOrderNlp', async (payload) => {
+        sent = payload;
+        try {
+            command('cancelDelivery', { id });
+        } catch (error) {
+            cancelError = error;
+        }
+        deliveryService.handleWebhook({
+            ORDER_REFERENCE: id,
+            ORDER_NUMBER: 'VP-FAST',
+            ORDER_STATUS: 200
+        });
+        return { data: { ORDER_NUMBER: 'VP-FAST' } };
+    });
+    await deliveryService.processPendingTasks();
+    assert.equal(sent.PRODUCT_QUANTITY, 2);
+    assert.equal(sent.LIST_ITEM[0].PRODUCT_QUANTITY, 2);
+    assert.equal(sent.LIST_ITEM[0].PRODUCT_NAME, 'Product');
+    assert.equal(cancelError?.status, 409);
+    const after = db.getAllData();
+    assert.equal(after.delivery_orders[0].status, 'handed_over');
+    assert.equal(after.products[0].stock, 1);
+    assert.equal(after.invoices[0].status, 'completed');
+});
+
+test('VTP cancellation restores shared IMEIs and Hub outbox exactly once', () => {
+    const data = db.getAllData();
+    data.shared_products = [
+        {
+            id: 'S1',
+            sourceProductId: 'SP',
+            code: 'SP',
+            name: 'Product',
+            status: 'active',
+            availability: 'in_stock',
+            price: 100000
+        }
+    ];
+    db.saveAllData(data);
+    selfDeliveryForReview({
+        carrierType: 'viettelpost',
+        manualShipment: true,
+        shipmentCode: 'VP-CANCEL',
+        items: [{ code: 'SP', qty: 3, imeis: ['I1', 'I2', 'I3'] }]
+    });
+    assert.equal(db.getAllData().shared_products[0].availability, 'out_of_stock');
+    const hook = {
+        ORDER_NUMBER: 'VP-CANCEL',
+        ORDER_STATUS: 107,
+        ORDER_STATUSDATE: '01/12/2026 12:00:00'
+    };
+    deliveryService.handleWebhook(hook);
+    deliveryService.handleWebhook(hook);
+    const after = db.getAllData();
+    assert.equal(after.shared_products[0].availability, 'in_stock');
+    assert.equal(after.products[0].stock, 3);
+    const row = db
+        .getDb()
+        .prepare('SELECT payload FROM hub_outbox ORDER BY sequence DESC LIMIT 1')
+        .get();
+    assert.deepEqual(JSON.parse(row.payload).items[0].imeis, ['I1', 'I2', 'I3']);
+});
+
+test('exchange cannot reverse active shipments or delivered but unsettled COD', () => {
+    const { invoice, delivery } = selfDeliveryForReview({ customerId: 'C' });
+    const exchange = () =>
+        command('exchange_sale', {
+            invoiceId: invoice.id,
+            returnItems: [{ code: 'SP', qty: 1, imeis: ['I1'] }],
+            exchangeItems: [{ code: 'SP', qty: 1, imeis: ['I2'] }]
+        });
+    for (const status of ['confirmed', 'handed_over', 'delivered']) {
+        if (status !== 'confirmed') command('updateDeliveryStatus', { id: delivery.id, status });
+        const before = db.getAllData();
+        assert.throws(exchange, { status: 409 });
+        assert.deepEqual(db.getAllData(), before);
+    }
+    command('settleDeliveryCod', { id: delivery.id });
+    exchange();
+    const after = db.getAllData();
+    assert.equal(after.customers[0].debt, 0);
+    assert.equal(after.cashbook.length, 1);
+    assert.ok(after.products[0].imeis.includes('I1'));
+});
+
+test('guest recipient matching a customer stays a guest across reload and cancellation', () => {
+    const data = db.getAllData();
+    Object.assign(data.customers[0], { phone: '0987654321', totalSpent: 250000, points: 2 });
+    db.saveAllData(data);
+    const { delivery } = selfDeliveryForReview({ given: 100000 });
+    assert.equal(db.getAllData().invoices[0].customerId, null);
+    command('cancelDelivery', { id: delivery.id });
+    assert.deepEqual(db.getAllData().customers, data.customers);
+});
+
+test('COD settlement rejects underpayment and overpayment before posting any receipt', () => {
+    const { delivery } = selfDeliveryForReview();
+    const id = delivery.id;
+    command('updateDeliveryStatus', { id, status: 'handed_over' });
+    const before = db.getAllData();
+    for (const settlementAmount of [60000, 100001]) {
+        assert.throws(() => command('settleDeliveryCod', { id, settlementAmount }), /phải bằng/);
+        assert.deepEqual(db.getAllData(), before);
+    }
+    command('settleDeliveryCod', { id, settlementAmount: 100000 });
+    const after = db.getAllData();
+    assert.equal(after.invoices[0].paid, 100000);
+    assert.equal(after.cashbook.length, 1);
+    assert.equal(after.delivery_cod_records[0].status, 'settled');
+});
+
+test('shipping fee uses remaining tender after goods and refunds the same split on cancellation', () => {
+    for (const card of [0, 35000]) {
+        const { invoice, delivery } = selfDeliveryForReview({
+            shippingFeeToCustomer: 10000,
+            payments: [
+                { method: 'transfer', amount: 70000 },
+                { method: 'cash', amount: 40000 - card },
+                { method: 'card', amount: card }
+            ]
+        });
+        assert.equal(delivery.codRequested, 0);
+        command('cancelDelivery', { id: delivery.id });
+        const vouchers = db.getAllData().cashbook.filter((v) => v.invoiceId === invoice.id);
+        for (const type of ['thu', 'chi']) {
+            const sum = (method) =>
+                vouchers
+                    .filter((v) => v.type === type && v.method === method)
+                    .reduce((n, v) => n + v.amount, 0);
+            assert.equal(sum('Chuyển khoản'), 70000);
+            assert.equal(sum('Tiền mặt'), 40000 - card);
+            assert.equal(sum('Thẻ'), card);
+        }
+    }
+});
+
+test('delivery invoice cannot be independently reversed; shipping fee follows original card payment', () => {
+    const { invoice, delivery } = command('deliverySale', {
+        branch: 'A',
+        carrierType: 'self',
+        receiverName: 'Khách',
+        receiverAddress: 'Quận 1',
+        receiverPhone: '0987654321',
+        items: [{ code: 'SP', qty: 1, imeis: ['I1'], salePrice: 90000 }],
+        given: 110000,
+        paymentMethod: 'card',
+        shippingFeeToCustomer: 20000
+    }).result;
+    assert.equal(delivery.codRequested, 0);
+    assert.equal(delivery.shippingPrepaid, 20000);
+    assert.throws(() => command('cancel', { invoiceId: invoice.id }), { status: 409 });
+    assert.throws(
+        () =>
+            command('return', {
+                invoiceId: invoice.id,
+                items: [{ code: 'SP', qty: 1, imeis: ['I1'] }]
+            }),
+        { status: 409 }
+    );
+    assert.equal(db.getAllData().products[0].stock, 2);
+    command('cancelDelivery', { id: delivery.id });
+    const after = db.getAllData();
+    const refunds = after.cashbook.filter((v) => v.invoiceId === invoice.id && v.type === 'chi');
+    assert.deepEqual(
+        refunds.map((v) => v.amount).sort((a, b) => a - b),
+        [20000, 90000]
+    );
+    assert.ok(refunds.every((v) => v.method === 'Thẻ'));
+    assert.equal(after.products[0].stock, 3);
+});
 test('cancelDelivery only before handover and marks it cancelled', () => {
     const data = db.getAllData();
     data.products[0] = { ...data.products[0], hasImei: false, imeis: [], stock: 5 };

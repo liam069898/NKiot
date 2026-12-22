@@ -4,6 +4,8 @@ const crypto = require('node:crypto');
 const db = require('./db');
 const { allowedBranches, requirePermission } = require('./security');
 const { FALLBACK_BRANCH } = require('./constants');
+const { foldText } = require('./app-utils');
+const searchConnections = new WeakSet();
 
 const META_KEY = 'bank_sepay_config';
 
@@ -111,56 +113,375 @@ function visibleAccount(allowed, row) {
     const ids = accountBranches(row);
     return ids.length > 0 && ids.every((id) => allowed.has(id));
 }
-function accounts(user) {
+function storedAccounts(user) {
     const allowed = scope(user);
     return db
         .getDb()
         .prepare(
-            `SELECT a.*,s.lastSyncAt FROM bank_accounts a
+            `SELECT a.*,s.lastSyncAt,o.openingDate,o.amount AS openingBalance,o.currentAt,
+                    coalesce(o.id,0) AS openingVersion
+        FROM bank_accounts a
+        LEFT JOIN bank_opening_balances o ON o.id=(SELECT id FROM bank_opening_balances
+            WHERE accountId=a.id ORDER BY id DESC LIMIT 1)
         LEFT JOIN bank_sync_state s ON s.accountId=a.id WHERE a.active=1 ORDER BY bankName,accountNumber`
         )
         .all()
         .filter((r) => visibleAccount(allowed, r))
         .map((r) => ({ ...r, branchIds: accountBranches(r) }));
 }
-function saveAccount(user, input = {}) {
+function accounts(user) {
+    // Older versions accepted free text here, including accidentally pasted API keys.
+    return storedAccounts(user).map(({ providerAccountId, ...account }) => {
+        if (account.openingBalance == null) return account;
+        const flow = openingFlow(account.id, account.openingDate, account.currentAt);
+        return {
+            ...account,
+            balance: calculatedBalance(account.openingBalance, flow),
+            balanceAt: flow.latest || account.currentAt || `${account.openingDate} 00:00:00`
+        };
+    });
+}
+
+// SePay transactionDate uses local Vietnamese wall time (YYYY-MM-DD HH:mm:ss).
+// Keep bank_accounts.balance untouched so removing an override is reversible.
+function openingFlow(accountId, day, currentAt = null) {
+    // A current balance already includes all activity through the saved second.
+    // Compare bank timestamps, not the order in which SePay delivered the rows.
+    const operator = currentAt ? '>' : '>=';
+    return db
+        .getDb()
+        .prepare(
+            `SELECT
+        coalesce(sum(CASE WHEN transferType='in' THEN amount ELSE 0 END),0) AS incoming,
+        coalesce(sum(CASE WHEN transferType='out' THEN amount ELSE 0 END),0) AS outgoing,
+        count(*) AS count, max(transactionDate) AS latest
+        FROM bank_transactions WHERE accountId=? AND transactionDate ${operator} ?`
+        )
+        .get(accountId, currentAt || `${day} 00:00:00`);
+}
+function calculatedBalance(amount, flow) {
+    const net = flow.incoming - flow.outgoing;
+    const result = amount + net;
+    if (![flow.incoming, flow.outgoing, result].every(Number.isSafeInteger))
+        fail('Số dư vượt giới hạn tính toán chính xác.', 422);
+    return result;
+}
+function checkOpeningDay(day) {
+    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).format(
+        new Date()
+    );
+    if (
+        typeof day !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
+        day < '0001-01-01' ||
+        day > today ||
+        !Number.isFinite(Date.parse(day)) ||
+        new Date(day).toISOString().slice(0, 10) !== day
+    )
+        fail('Chọn ngày hợp lệ, không sau hôm nay theo giờ Việt Nam.', 422);
+}
+function openingAccount(user, accountId) {
     adminOnly(user);
+    const account = storedAccounts(user).find((a) => a.id === accountId);
+    if (!account) fail('Không tìm thấy tài khoản ngân hàng đang hoạt động.', 404);
+    return account;
+}
+function statementCount(accountId) {
+    return db
+        .getDb()
+        .prepare('SELECT count(*) n FROM bank_transactions WHERE accountId=?')
+        .get(accountId).n;
+}
+function previewOpeningBalance(user, accountId, day, mode = 'day') {
+    const account = openingAccount(user, accountId);
+    if (mode === 'current') {
+        const balance =
+            account.openingBalance == null
+                ? account.balance
+                : calculatedBalance(
+                      account.openingBalance,
+                      openingFlow(account.id, account.openingDate, account.currentAt)
+                  );
+        return { balance, count: statementCount(account.id), version: account.openingVersion };
+    }
+    if (mode !== 'day') fail('Cách nhập số dư không hợp lệ.', 422);
+    checkOpeningDay(day);
+    return { ...openingFlow(account.id, day), version: account.openingVersion };
+}
+function setOpeningBalance(user, input = {}) {
+    return atomic((d) => {
+        const account = openingAccount(user, input.accountId);
+        if (input.version !== account.openingVersion)
+            fail('Mốc số dư đã thay đổi. Tải lại danh sách tài khoản để kiểm tra.', 409);
+        const clear = input.clear === true;
+        if (clear && account.openingBalance == null) fail('Tài khoản chưa có mốc số dư.', 409);
+        const mode = input.mode ?? 'day';
+        if (!['day', 'current'].includes(mode)) fail('Cách nhập số dư không hợp lệ.', 422);
+        const changedAt = now();
+        const currentAt =
+            !clear && mode === 'current'
+                ? new Intl.DateTimeFormat('sv-SE', {
+                      timeZone: 'Asia/Ho_Chi_Minh',
+                      year: 'numeric',
+                      month: '2-digit',
+                      day: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                      hourCycle: 'h23'
+                  }).format(new Date(changedAt))
+                : null;
+        const day = clear ? null : currentAt ? currentAt.slice(0, 10) : input.openingDate;
+        const amount = clear ? null : input.amount;
+        let balance = account.balance;
+        if (!clear) {
+            if (!Number.isSafeInteger(amount)) fail('Số dư phải là số nguyên đồng.', 422);
+            if (currentAt) {
+                if (input.statementCount !== statementCount(account.id))
+                    fail(
+                        'Có giao dịch mới. Kiểm tra lại số dư trên ứng dụng ngân hàng trước khi lưu.',
+                        409
+                    );
+                if (
+                    account.openingBalance != null &&
+                    amount ===
+                        calculatedBalance(
+                            account.openingBalance,
+                            openingFlow(account.id, account.openingDate, account.currentAt)
+                        )
+                )
+                    fail('Số dư không thay đổi. Không cần đặt lại mốc.', 422);
+                if (account.lastTransactionAt > currentAt)
+                    fail('Sao kê có giao dịch sau giờ hiện tại. Kiểm tra thời gian máy chủ.', 409);
+                balance = amount;
+            } else {
+                checkOpeningDay(day);
+                balance = calculatedBalance(amount, openingFlow(account.id, day));
+            }
+            if (input.expectedBalance !== balance)
+                fail('Sao kê đã thay đổi. Kiểm tra lại số dư dự kiến trước khi lưu.', 409);
+        }
+        const event = d
+            .prepare(
+                `INSERT INTO bank_opening_balances(accountId,openingDate,amount,changedBy,changedAt,currentAt)
+            VALUES(?,?,?,?,?,?)`
+            )
+            .run(account.id, day, amount, user.id, changedAt, currentAt);
+        return { balance, version: event.lastInsertRowid, currentAt };
+    });
+}
+function selectedBranches(user, input) {
     const branchIds = Array.isArray(input.branchIds) ? [...new Set(input.branchIds)] : [];
     const allowed = scope(user);
     if (!branchIds.length || branchIds.some((id) => !allowed.has(id)))
         fail('Chọn chi nhánh hợp lệ.');
+    return branchIds;
+}
+function bankKey(name) {
+    const key = foldText(String(name ?? '')).replace(/[^a-z0-9]/g, '');
+    const aliases = new Map([
+        ['mbbank', 'mb'],
+        ['vietcombank', 'vcb'],
+        ['vietinbank', 'ctg'],
+        ['techcombank', 'tcb'],
+        ['acbbank', 'acb']
+    ]);
+    return aliases.get(key) || key;
+}
+function insertAccount(d, input, branchIds) {
     const number = String(input.accountNumber || '').trim();
     const name = String(input.bankName || '').trim();
     if (!/^[a-zA-Z0-9_-]{1,64}$/.test(number) || !name || name.length > 100)
         fail('Kiểm tra tên ngân hàng và số tài khoản.');
     const id = `BA-${crypto.randomUUID()}`,
         t = now();
-    const provider = String(input.providerAccountId || '').trim() || id;
-    atomic((d) => {
+    const provider = String(input.providerAccountId || '').trim();
+    if (provider && !/^[1-9]\d{0,18}$/.test(provider)) fail('Mã tài khoản phải lấy từ SePay.');
+    if (
+        d
+            .prepare('SELECT 1 FROM bank_accounts WHERE accountNumber=? OR providerAccountId=?')
+            .get(number, provider)
+    )
+        fail('Tài khoản ngân hàng đã tồn tại.', 409);
+    d.prepare(
+        `INSERT INTO bank_accounts(id,connectionId,providerAccountId,accountNumber,bankName,bankCode,label,branchIds,createdAt,updatedAt)
+            VALUES(?,?,?,?,?,?,?,?,?,?)`
+    ).run(
+        id,
+        'default',
+        provider || id,
+        number,
+        name,
+        String(input.bankCode || '').trim(),
+        String(input.label || '')
+            .trim()
+            .slice(0, 120),
+        JSON.stringify(branchIds),
+        t,
+        t
+    );
+    return id;
+}
+function saveAccount(user, input = {}) {
+    adminOnly(user);
+    const id = atomic((d) => insertAccount(d, input, selectedBranches(user, input)));
+    return accounts(user).find((a) => a.id === id);
+}
+
+async function fetchSePayAccounts(token) {
+    if (!token) fail('Nhập và lưu API Token SePay trước khi chọn tài khoản.', 422);
+    let response, body;
+    try {
+        response = await fetch(`${API_BASE}/bankaccounts/list?limit=100`, {
+            headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+            redirect: 'error',
+            signal: AbortSignal.timeout(14000)
+        });
+        if (response.ok) body = await response.json();
+    } catch {
+        fail('Không tải được tài khoản từ SePay. Vui lòng thử lại.', 502);
+    }
+    // Do not turn a provider authentication error into a POS session logout.
+    const status = Number(response.ok ? (body?.status ?? 200) : response.status);
+    if (status === 401 || status === 403)
+        fail(
+            'SePay từ chối API Token. Kiểm tra API Access và chế độ thật (không dùng Sandbox).',
+            422
+        );
+    if (status === 429) fail('SePay giới hạn số lần gọi. Đợi vài giây rồi thử lại.', 429);
+    if (
+        !response.ok ||
+        status !== 200 ||
+        body?.error ||
+        body?.messages?.success === false ||
+        !Array.isArray(body?.bankaccounts)
+    )
+        fail('SePay không trả về danh sách tài khoản hợp lệ.', 502);
+    const ids = new Set();
+    return body.bankaccounts.map((row) => {
+        const providerAccountId = String(row?.id ?? '').trim();
+        const accountNumber = String(row?.account_number ?? '').trim();
+        const bankName = String(
+            row?.bank_short_name || row?.bank_full_name || row?.bank_code || ''
+        ).trim();
         if (
-            d
-                .prepare('SELECT 1 FROM bank_accounts WHERE accountNumber=? OR providerAccountId=?')
-                .get(number, provider)
+            !/^[1-9]\d{0,18}$/.test(providerAccountId) ||
+            (typeof row.id === 'number' && !Number.isSafeInteger(row.id)) ||
+            ids.has(providerAccountId) ||
+            !/^[a-zA-Z0-9_-]{1,64}$/.test(accountNumber) ||
+            !bankName ||
+            bankName.length > 100
         )
-            fail('Tài khoản ngân hàng đã tồn tại.', 409);
-        d.prepare(
-            `INSERT INTO bank_accounts(id,connectionId,providerAccountId,accountNumber,bankName,label,branchIds,createdAt,updatedAt)
-            VALUES(?,?,?,?,?,?,?,?,?)`
-        ).run(
-            id,
-            'default',
-            provider,
-            number,
-            name,
-            String(input.label || '')
+            fail('Thông tin tài khoản từ SePay không hợp lệ. Vui lòng tải lại.', 502);
+        ids.add(providerAccountId);
+        return {
+            providerAccountId,
+            accountNumber,
+            bankName,
+            bankCode: String(row.bank_code || '').trim(),
+            label: String(row.label || '')
                 .trim()
                 .slice(0, 120),
-            JSON.stringify(branchIds),
-            t,
-            t
-        );
+            active: [true, 1, '1'].includes(row.active)
+        };
     });
-    return accounts(user).find((a) => a.id === id);
+}
+
+function accountChoices(remote) {
+    const local = db
+        .getDb()
+        .prepare('SELECT id, accountNumber, bankName, providerAccountId, active FROM bank_accounts')
+        .all();
+    const byNumber = new Map(local.map((a) => [a.accountNumber, a]));
+    const byId = new Map(local.map((a) => [a.providerAccountId, a]));
+    const numbers = new Set(),
+        duplicates = new Set();
+    for (const { accountNumber } of remote) {
+        if (numbers.has(accountNumber)) duplicates.add(accountNumber);
+        numbers.add(accountNumber);
+    }
+    return remote.map(({ providerAccountId, accountNumber, bankName, bankCode, label, active }) => {
+        const existing = byNumber.get(accountNumber);
+        const sameId = byId.get(providerAccountId);
+        let action = 'add';
+        if (!active) action = 'inactive';
+        else if (duplicates.has(accountNumber) || (sameId && sameId !== existing))
+            action = 'conflict';
+        else if (existing) {
+            const sameBank = [bankName, bankCode].some(
+                (name) => bankKey(name) && bankKey(name) === bankKey(existing.bankName)
+            );
+            if (!existing.active) action = 'conflict';
+            else if (sameId) action = 'linked';
+            else action = sameBank ? 'repair' : 'conflict';
+        }
+        return { providerAccountId, accountNumber, bankName, label, action };
+    });
+}
+
+async function discoverAccounts(user, input = {}) {
+    adminOnly(user);
+    const previous = config();
+    const newToken = typeof input.apiToken === 'string' ? input.apiToken.trim() : '';
+    const token = newToken || decrypt(previous.apiToken);
+    const remote = await fetchSePayAccounts(token);
+    return atomic(() => {
+        const current = config();
+        if (
+            current.apiToken !== previous.apiToken ||
+            current.webhookSecret !== previous.webhookSecret
+        )
+            fail('Cấu hình vừa thay đổi. Hãy tải lại.', 409);
+        const choices = accountChoices(remote);
+        const settings = newToken ? saveConfig(user, input) : publicConfig(user);
+        return { config: settings, choices };
+    });
+}
+
+async function linkAccounts(user, input) {
+    adminOnly(user);
+    const selected = input?.selected;
+    if (
+        !Array.isArray(selected) ||
+        !selected.length ||
+        selected.length > 100 ||
+        new Set(selected.map((s) => s?.providerAccountId)).size !== selected.length
+    )
+        fail('Chọn một hoặc nhiều tài khoản khác nhau.');
+    const previous = config();
+    const remote = await fetchSePayAccounts(decrypt(previous.apiToken));
+    return atomic((d) => {
+        if (config().apiToken !== previous.apiToken)
+            fail('API Token đã đổi. Tải lại danh sách tài khoản.', 409);
+        const choices = accountChoices(remote);
+        let added = 0,
+            repaired = 0;
+        for (const pick of selected) {
+            const row = choices.find((a) => a.providerAccountId === pick?.providerAccountId);
+            if (
+                !row ||
+                row.accountNumber !== pick.accountNumber ||
+                row.bankName !== pick.bankName ||
+                row.action !== pick.action ||
+                !['add', 'repair'].includes(row.action)
+            )
+                fail('Tài khoản đã thay đổi hoặc không thể liên kết. Hãy tải lại danh sách.', 409);
+            const { bankCode } = remote.find((r) => r.providerAccountId === row.providerAccountId);
+            if (row.action === 'repair') {
+                const change = d
+                    .prepare(
+                        'UPDATE bank_accounts SET providerAccountId=?, bankCode=?, updatedAt=? WHERE active=1 AND accountNumber=?'
+                    )
+                    .run(row.providerAccountId, bankCode, now(), row.accountNumber);
+                if (change.changes !== 1) fail('Không xác định được tài khoản cần cập nhật.', 409);
+                repaired++;
+            } else {
+                insertAccount(d, { ...row, bankCode }, selectedBranches(user, input));
+                added++;
+            }
+        }
+        return { added, repaired };
+    });
 }
 function dashboard(user, params = new URLSearchParams()) {
     const branch = params.get('branch');
@@ -189,10 +510,15 @@ function dashboard(user, params = new URLSearchParams()) {
         where.push(`substr(t.transactionDate,1,10) ${key === 'from' ? '>=' : '<='} ?`);
         args.push(day);
     }
-    const q = params.get('q')?.trim();
+    const q = foldText(params.get('q'));
     if (q) {
+        const connection = db.getDb();
+        if (!searchConnections.has(connection)) {
+            connection.function('bank_fold', { deterministic: true }, (value) => foldText(value));
+            searchConnections.add(connection);
+        }
         where.push(
-            `instr(lower(t.content||' '||t.description||' '||t.referenceCode||' '||t.providerCode||' '||t.providerId),lower(?))>0`
+            `instr(bank_fold(t.content||' '||t.description||' '||t.referenceCode||' '||t.providerCode||' '||t.providerId),?)>0`
         );
         args.push(q);
     }
@@ -423,9 +749,13 @@ function normalizeTransaction(input, accountId) {
     )
         fail('Thiếu mã giao dịch SePay.');
     const date = String(input.transactionDate || '');
+    // Round-trip the local wall time without changing its time zone. Date.parse alone rolls Feb 30 forward.
+    const wallTime = new Date(date.replace(' ', 'T') + 'Z');
     if (
         !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(date) ||
-        !Number.isFinite(Date.parse(date.replace(' ', 'T') + '+07:00'))
+        date.startsWith('0000-') ||
+        !Number.isFinite(wallTime.getTime()) ||
+        wallTime.toISOString().slice(0, 19).replace('T', ' ') !== date
     )
         fail('Ngày giao dịch không hợp lệ.');
     const accumulated =
@@ -526,9 +856,24 @@ function handleWebhook(input, authHeader = '') {
         fail('Webhook chưa được xác thực.', 401);
     return atomic((d) => {
         const rows = d
-            .prepare('SELECT id FROM bank_accounts WHERE active=1 AND accountNumber=?')
+            .prepare(
+                'SELECT id,bankName,bankCode,providerAccountId FROM bank_accounts WHERE active=1 AND accountNumber=?'
+            )
             .all(String(input?.accountNumber || ''));
         if (rows.length !== 1) fail('Không xác định được tài khoản ngân hàng.', 404);
+        const [account] = rows;
+        if (input.gateway !== undefined) {
+            const gateway = bankKey(input.gateway);
+            if (
+                !gateway ||
+                ![account.bankName, account.bankCode].some((name) => bankKey(name) === gateway)
+            )
+                fail('Ngân hàng trong webhook không khớp với tài khoản SePay.', 409);
+        }
+        for (const id of [input.bankAccountId, input.bank_account_id]) {
+            if (id != null && String(id) !== account.providerAccountId)
+                fail('Mã tài khoản trong webhook không khớp với tài khoản SePay.', 409);
+        }
         const result = storeTransaction(input, rows[0].id);
         updateBalance(d, rows[0].id);
         return result;
@@ -536,7 +881,7 @@ function handleWebhook(input, authHeader = '') {
 }
 async function sync(user, accountId) {
     adminOnly(user);
-    const account = accounts(user).find((a) => a.id === accountId);
+    const account = storedAccounts(user).find((a) => a.id === accountId);
     if (!account) fail('Không tìm thấy tài khoản.', 404);
     const c = config(),
         token = decrypt(c.apiToken);
@@ -569,7 +914,10 @@ async function sync(user, accountId) {
                 (account.providerAccountId !== account.id &&
                     String(item.bank_account_id) !== account.providerAccountId)
             )
-                fail('Tài khoản trả về không khớp với cấu hình.', 409);
+                fail(
+                    'Tài khoản không khớp. Vào Tài khoản → Chọn từ SePay để kiểm tra liên kết.',
+                    409
+                );
             const incoming = vnd(item.amount_in),
                 outgoing = vnd(item.amount_out);
             if (incoming < 0 || outgoing < 0 || Boolean(incoming) === Boolean(outgoing))
@@ -586,6 +934,10 @@ async function sync(user, accountId) {
     });
 }
 module.exports = {
+    previewOpeningBalance,
+    setOpeningBalance,
+    discoverAccounts,
+    linkAccounts,
     publicConfig,
     saveConfig,
     accounts,

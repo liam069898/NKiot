@@ -502,10 +502,18 @@ async function handler(req, res) {
             }
             if (url.pathname === '/api/bank/config' && req.method === 'POST') {
                 auth.requirePermission(user, 'settings');
-                return json(res, 200, {
-                    success: true,
-                    config: require('./bank-service').saveConfig(user, await body(req))
-                });
+                const bank = require('./bank-service');
+                const input = await body(req);
+                const result =
+                    typeof input.apiToken === 'string' && input.apiToken.trim()
+                        ? await bank.discoverAccounts(user, input)
+                        : { config: bank.saveConfig(user, input) };
+                return json(res, 200, { success: true, ...result });
+            }
+            if (url.pathname === '/api/bank/sepay-accounts' && req.method === 'POST') {
+                auth.requirePermission(user, 'settings');
+                const result = await require('./bank-service').discoverAccounts(user);
+                return json(res, 200, { success: true, ...result });
             }
             if (url.pathname === '/api/bank/accounts' && req.method === 'GET')
                 return json(res, 200, {
@@ -514,10 +522,25 @@ async function handler(req, res) {
                 });
             if (url.pathname === '/api/bank/accounts' && req.method === 'POST') {
                 auth.requirePermission(user, 'settings');
-                return json(res, 201, {
-                    success: true,
-                    account: require('./bank-service').saveAccount(user, await body(req))
-                });
+                const bank = require('./bank-service');
+                const input = await body(req);
+                const result = await bank.linkAccounts(user, input);
+                return json(res, 201, { success: true, ...result });
+            }
+            if (url.pathname === '/api/bank/opening-balance' && req.method === 'GET') {
+                auth.requirePermission(user, 'settings');
+                const preview = require('./bank-service').previewOpeningBalance(
+                    user,
+                    url.searchParams.get('accountId'),
+                    url.searchParams.get('openingDate'),
+                    url.searchParams.get('mode') ?? 'day'
+                );
+                return json(res, 200, { success: true, preview });
+            }
+            if (url.pathname === '/api/bank/opening-balance' && req.method === 'POST') {
+                auth.requirePermission(user, 'settings');
+                const result = require('./bank-service').setOpeningBalance(user, await body(req));
+                return json(res, 200, { success: true, result });
             }
             if (url.pathname === '/api/bank/transactions' && req.method === 'GET')
                 return json(res, 200, {
@@ -1040,6 +1063,8 @@ async function handler(req, res) {
                         self_delivery: 'Đơn tự giao không sửa qua Viettel Post.',
                         no_shipment_code: 'Đơn chưa có mã vận đơn Viettel Post.',
                         not_editable: 'Chỉ sửa được đơn hãng chưa lấy hàng.',
+                        cod_locked:
+                            'Không thể đổi COD qua sửa vận đơn. Hãy đối chiếu hóa đơn và tiền trả trước.',
                         invalid_value: 'Giá trị cập nhật không hợp lệ.',
                         nothing_to_change: 'Không có thông tin nào thay đổi.',
                         action_pending: 'Đang có thao tác khác chờ xử lý cho đơn này.'

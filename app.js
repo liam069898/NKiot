@@ -1233,6 +1233,8 @@ async function closeModalWithCheck(modalId, force = false) {
         imeiDraft = null;
         currentViewingProductImeis = null;
     }
+    if (mid === 'bank-account-modal') resetBankPicker();
+    if (mid === 'bank-opening-modal') resetBankOpening();
     clearModalSnapshot(mid);
     modal.classList.add('hidden');
     return true;
@@ -2071,15 +2073,20 @@ function renderDashboardDonut(periodInvoices) {
     } else {
         const totals = { cash: 0, transfer: 0, card: 0, other: 0 };
         periodInvoices.forEach((inv) => {
-            const amt = Number(inv.total) || 0;
-            const norm =
-                typeof normalizePaymentMethod === 'function'
-                    ? normalizePaymentMethod(inv.paymentMethod || inv.method || 'cash')
-                    : 'cash';
-            if (norm === 'cash') totals.cash += amt;
-            else if (norm === 'transfer') totals.transfer += amt;
-            else if (norm === 'card') totals.card += amt;
-            else totals.other += amt;
+            if (inv.status === 'cancelled') return;
+            const net = Math.max(0, inv.total - (inv.returnedTotal || 0));
+            const payments = netInvoicePayments(inv);
+            let remaining = Math.min(net, inv.paid ?? net);
+            totals.other += net - remaining;
+            for (const payment of payments) {
+                const part = Math.min(remaining, Math.max(0, payment.amount));
+                const key = ['cash', 'transfer', 'card'].includes(payment.method)
+                    ? payment.method
+                    : 'other';
+                totals[key] += part;
+                remaining -= part;
+            }
+            totals.other += remaining;
         });
         slices = [
             { label: 'Chuyển khoản', value: totals.transfer, color: '#FE9F43' },
@@ -3865,6 +3872,41 @@ function savePosDraft() {
     } catch {}
 }
 
+// Reconciliation can finish before restorePosDraft() runs. Only retire the exact
+// submitted tab, never the active tab by position or another unsent basket.
+function settlePosDraft(pending, committed = true) {
+    if (!pending.requestId || pending.userId !== KVStore.user?.id) return;
+    const type = pending.envelope?.type;
+    if (!['sale', 'deliverySale'].includes(type)) return;
+    const mode = type === 'sale' ? 'counter' : 'delivery';
+    const keys = new Set([
+        getPosDraftStorageKey(getCurrentBranch(), mode),
+        getPosDraftStorageKey(pending.envelope.payload?.branch, mode)
+    ]);
+    for (const key of keys) {
+        const raw = sessionStorage.getItem(key);
+        if (!raw) continue;
+        let draft;
+        try {
+            draft = JSON.parse(raw);
+        } catch {
+            continue;
+        }
+        if (!Array.isArray(draft?.posTabs)) continue;
+        const index = draft.posTabs.findIndex((tab) => tab?.pendingRequestId === pending.requestId);
+        if (index < 0) continue;
+        const tab = draft.posTabs[index];
+        if (!committed) delete tab.pendingRequestId;
+        else if (draft.posTabs.length === 1) {
+            sessionStorage.removeItem(key);
+            continue;
+        } else {
+            draft.posTabs[index] = { id: tab.id, name: tab.name, cart: [] };
+        }
+        sessionStorage.setItem(key, JSON.stringify(draft));
+    }
+}
+
 function parseStoredPosDraft(branch, mode) {
     const raw = sessionStorage.getItem(getPosDraftStorageKey(branch, mode));
     if (!raw) return null;
@@ -3890,7 +3932,7 @@ function parseStoredPosDraft(branch, mode) {
                       ...item,
                       stock: live ? Number(live.stock) || 0 : item.stock,
                       costPrice: live?.costPrice ?? item.costPrice,
-                      listPrice: live?.price ?? item.listPrice ?? item.price
+                      listPrice: item.listPrice ?? item.price ?? live?.price
                   };
               })
             : [],
@@ -3902,6 +3944,11 @@ function parseStoredPosDraft(branch, mode) {
         tenderEdited: Boolean(tab.tenderEdited),
         multiPayments: tab.multiPayments || { transfer: 0, cash: 0, card: 0 },
         note: tab.note || '',
+        invoiceTime:
+            hasPermission('editTime') && typeof tab.invoiceTime === 'string' ? tab.invoiceTime : '',
+        ...(typeof tab.copiedFrom === 'string' && tab.copiedFrom
+            ? { copiedFrom: tab.copiedFrom }
+            : {}),
         mode: mode === 'delivery' ? 'delivery' : tab.mode || 'fast',
         delivery:
             mode === 'delivery'
@@ -4630,9 +4677,9 @@ function printCurrentPosDraft() {
             imeiPrices: i.hasImei && i.imeiPrices ? { ...i.imeiPrices } : undefined,
             note: i.note || ''
         })),
-        total: subtotal,
+        total: grandTotal,
         discount: curTab.discount || 0,
-        paid: grandTotal,
+        paid: 0,
         _isDraft: true
     };
     openReceiptModal(draftInv);
@@ -6073,11 +6120,25 @@ async function reviewPosImeiPrices(tab) {
     const changed = [];
     const branch = tab.branch || getCurrentBranch();
     for (const item of tab.cart) {
-        if (!item.hasImei || !item.selectedImeis?.length) continue;
+        if (item.hasImei && !item.selectedImeis?.length) continue;
         const product = KVStore.data.products.find(
             (p) => p.code === item.code && (p.branch || FALLBACK_BRANCH) === branch
         );
+        if (!item.hasImei) {
+            if (product && item.listPrice != null && item.listPrice !== product.price) {
+                changed.push({
+                    item,
+                    quoted: item.price,
+                    current: product.price,
+                    listPrice: product.price,
+                    overridden: hasPermission('posPrice') && item.price !== item.listPrice
+                });
+            }
+            continue;
+        }
         if (!product) throw new Error(`Không tìm thấy ${item.code} tại ${branch}.`);
+        // A change to the shared SKU price alone does not affect a private IMEI price.
+        item.listPrice = product.price;
         item.expectedImeiPrices ??= {};
         item.imeiPrices ??= {};
         for (const serial of item.selectedImeis) {
@@ -6090,7 +6151,7 @@ async function reviewPosImeiPrices(tab) {
                     serial,
                     current,
                     quoted,
-                    overridden: quoted !== base,
+                    overridden: hasPermission('posPrice') && quoted !== base,
                     listPrice: product.price
                 });
             } else {
@@ -6103,17 +6164,22 @@ async function reviewPosImeiPrices(tab) {
     const summary = changed
         .slice(0, 5)
         .map(
-            ({ serial, quoted, current }) =>
-                `${serial}: ${formatVND(quoted)} → ${formatVND(current)} đ`
+            ({ item, serial, quoted, current, overridden }) =>
+                `${serial || item.code}: ${formatVND(quoted)} → ${formatVND(current)} đ${overridden ? ' (giữ giá đã nhập)' : ''}`
         )
         .join('; ');
     const update = await askAction({
-        title: `Giá kho đã đổi ở ${changed.length} máy`,
-        message: `${summary}${changed.length > 5 ? '…' : ''}. Cập nhật các máy này và kiểm tra lại tiền khách đưa trước khi thanh toán.`,
+        title: `Giá kho đã đổi ở ${changed.length} sản phẩm`,
+        message: `${summary}${changed.length > 5 ? '…' : ''}. Kiểm tra lại giá và tiền khách đưa trước khi thanh toán.`,
         confirmText: 'Cập nhật giá mới'
     });
     if (!update) return false;
     for (const { item, serial, current, overridden, listPrice } of changed) {
+        if (!item.hasImei) {
+            if (!overridden) item.price = current;
+            item.listPrice = listPrice;
+            continue;
+        }
         item.expectedImeiPrices[serial] = current;
         // Giá thu ngân đã tự nhập vẫn giữ nguyên; chỉ thay giá đang lấy theo kho.
         if (!overridden) item.imeiPrices[serial] = current;
@@ -6131,6 +6197,8 @@ async function reviewPosImeiPrices(tab) {
 
 async function checkoutPos() {
     const tab = state.posTabs[state.activePosTab];
+    if (tab?.pendingRequestId)
+        throw new Error('Giỏ này đã gửi thanh toán. Hãy kiểm tra kết quả trước khi bán tiếp.');
     if (!tab || !tab.cart.length) {
         playBeep('error');
         throw new Error('Giỏ hàng trống.');
@@ -6906,6 +6974,19 @@ function resetBillCustomConfig() {
     showToast('Đã khôi phục thiết lập mẫu in mặc định', 'info');
 }
 
+function netInvoicePayments(inv) {
+    const net = new Map();
+    const entries = inv.payments?.length
+        ? inv.payments
+        : [{ method: inv.paymentMethod || inv.method || 'cash', amount: inv.paid ?? inv.total }];
+    for (const entry of entries) {
+        const method = normalizePaymentMethod(entry.method);
+        net.set(method, (net.get(method) || 0) + (Number(entry.amount) || 0));
+    }
+    return Array.from(net, ([method, amount]) => ({ method, amount })).filter(
+        (p) => p.amount !== 0
+    );
+}
 function buildReceiptHTML(inv, cfg, isPreview = false) {
     if (!inv) return '';
     const s = KVStore.data?.settings || {};
@@ -6963,27 +7044,32 @@ function buildReceiptHTML(inv, cfg, isPreview = false) {
             : inv.customer && typeof inv.customer === 'object' && inv.customer.points != null
               ? inv.customer.points
               : foundCust?.points;
+    const remainingDebt =
+        inv._isDraft || inv.cod || inv.status === 'cancelled'
+            ? 0
+            : Math.max(0, (inv.total || 0) - (inv.returnedTotal || 0) - (inv.paid || 0));
     const custDebt =
         inv.customerOldDebt != null
             ? inv.customerOldDebt
             : inv.customer && typeof inv.customer === 'object' && inv.customer.debt != null
               ? inv.customer.debt
-              : foundCust?.debt;
+              : Math.max(0, (foundCust?.debt || 0) - remainingDebt);
 
     const cashier = inv.cashier || s.cashier || 'Thu ngân';
 
     const total = inv.total || 0;
     const discount = inv.discount || 0;
     const paid = inv.paid || 0;
-    const remainingDebt = Math.max(0, total - (inv.returnedTotal || 0) - paid);
     const totalDebtAfter = (custDebt || 0) + remainingDebt;
     const change = paid - total;
     const inWords = typeof readMoneyInVietnamese === 'function' ? readMoneyInVietnamese(total) : '';
 
     // Payments breakdown
-    const payments = Array.isArray(inv.payments) ? inv.payments.filter((p) => p.amount > 0) : [];
+    const payments = netInvoicePayments(inv);
     const showBreakdown =
-        cfg.showPaymentDetails !== false && (payments.length > 1 || inv.paymentMethod === 'multi');
+        cfg.showPaymentDetails !== false &&
+        payments.length > 0 &&
+        (payments.length > 1 || inv.paymentMethod === 'multi');
     const breakdownContent = showBreakdown
         ? `
             <div class="font-bold text-gray-700 mb-0.5">Chi tiết thanh toán:</div>
@@ -7002,12 +7088,7 @@ function buildReceiptHTML(inv, cfg, isPreview = false) {
         : '';
 
     // VietQR Code
-    const transferAmount = Array.isArray(inv.payments)
-        ? inv.payments.find((p) => p.method === 'transfer')?.amount ||
-          (inv.paymentMethod === 'transfer' ? paid : 0)
-        : inv.paymentMethod === 'transfer'
-          ? paid
-          : 0;
+    const transferAmount = payments.find((p) => p.method === 'transfer')?.amount || 0;
 
     let qrSrc = '';
     const qrSizeMap = {
@@ -7021,15 +7102,11 @@ function buildReceiptHTML(inv, cfg, isPreview = false) {
     const bankAccount = (cfg.customBankAccount || s.bankAccount || '').trim();
     const bankOwner = (cfg.customBankOwner || s.bankOwner || storeName || 'NKIOT').trim();
 
-    if (cfg.showQr && bankAccount) {
+    const netTotal = Math.max(0, total - (inv.returnedTotal || 0));
+    const showQr = cfg.showQr && inv.status !== 'cancelled' && netTotal > 0 && !inv.cod;
+    if (showQr && bankAccount) {
         const amt =
-            transferAmount > 0
-                ? transferAmount
-                : remainingDebt > 0
-                  ? remainingDebt
-                  : total > 0
-                    ? total
-                    : 0;
+            remainingDebt || (transferAmount > 0 ? Math.min(transferAmount, netTotal) : netTotal);
         const amountParam = amt > 0 ? `amount=${Math.round(amt)}&` : '';
         qrSrc = `https://api.vietqr.io/image/${bankCode}-${bankAccount}-compact.jpg?${amountParam}addInfo=${encodeURIComponent(inv.code || 'HD')}&accountName=${encodeURIComponent(bankOwner)}`;
     }
@@ -7100,7 +7177,7 @@ function buildReceiptHTML(inv, cfg, isPreview = false) {
                 ? `<div id="receipt-logo-wrap" class="mb-2 flex"><img id="receipt-logo-img" src="${escapeHTML(s.logoUrl)}" class="max-h-12 max-w-[180px] object-contain" alt="Logo" /></div>`
                 : `<div id="receipt-logo-wrap" class="hidden"><img id="receipt-logo-img" class="max-h-12 max-w-[180px] object-contain" alt="Logo" /></div>`;
 
-        const qrBlock = cfg.showQr
+        const qrBlock = showQr
             ? `<div id="receipt-qr-wrap" class="mt-2 pt-2 border-t border-dashed border-gray-300 flex flex-col items-center sm:items-start">
                 <div class="text-[10.5px] text-gray-500 font-sans mb-1 font-semibold">Mã VietQR thanh toán 24/7:</div>
                 ${
@@ -7176,7 +7253,7 @@ function buildReceiptHTML(inv, cfg, isPreview = false) {
                     <div class="w-6/12 space-y-1 text-right text-[12.5px]">
                         <div class="flex justify-between text-slate-700">
                             <span>Tổng tiền hàng:</span>
-                            <span id="receipt-total" class="font-bold text-slate-900">${formatVND(total)} đ</span>
+                            <span id="receipt-total" class="font-bold text-slate-900">${formatVND(total + discount)} đ</span>
                         </div>
                         <div id="receipt-row-discount" class="${cfg.showDiscount !== false && discount > 0 ? '' : 'hidden '}flex justify-between text-slate-700">
                             <span>Chiết khấu / Giảm giá:</span>
@@ -7285,7 +7362,7 @@ function buildReceiptHTML(inv, cfg, isPreview = false) {
             ? `<div id="receipt-logo-wrap" class="mb-2 flex justify-center"><img id="receipt-logo-img" src="${escapeHTML(s.logoUrl)}" class="max-h-12 max-w-[180px] object-contain mx-auto" alt="Logo" /></div>`
             : `<div id="receipt-logo-wrap" class="hidden mb-2 justify-center"><img id="receipt-logo-img" class="max-h-12 max-w-[180px] object-contain mx-auto" alt="Logo" /></div>`;
 
-    const qrBlock = cfg.showQr
+    const qrBlock = showQr
         ? `<div id="receipt-qr-wrap" class="mt-2 pt-2 border-t border-dashed border-gray-300 flex flex-col items-center">
             <div class="text-[10px] text-gray-500 font-sans mb-1 font-semibold">Mã VietQR thanh toán 24/7:</div>
             ${
@@ -7322,8 +7399,9 @@ function buildReceiptHTML(inv, cfg, isPreview = false) {
         </table>
         <div class="border-b border-dashed border-gray-400 my-2"></div>
         <div class="space-y-1 text-right font-medium">
-            <div class="flex justify-between"><span>Tổng tiền:</span><span id="receipt-total" class="font-bold">${formatVND(total)} đ</span></div>
+            ${cfg.showDiscount !== false && discount > 0 ? `<div class="flex justify-between"><span>Tiền hàng:</span><span>${formatVND(total + discount)} đ</span></div>` : ''}
             <div id="receipt-row-discount" class="${cfg.showDiscount !== false && discount > 0 ? '' : 'hidden '}flex justify-between"><span>Giảm giá:</span><span id="receipt-discount">${formatVND(discount)} đ</span></div>
+            <div class="flex justify-between"><span>Tổng tiền:</span><span id="receipt-total" class="font-bold">${formatVND(total)} đ</span></div>
             <div class="flex justify-between text-[12.5px] font-bold"><span>Khách đã trả:</span><span id="receipt-paid" class="text-[#E04F16]">${formatVND(paid)} đ</span></div>
             <div id="receipt-row-debt" class="${remainingDebt > 0 ? '' : 'hidden '}flex justify-between text-[11.5px] text-red-600 font-bold"><span>Còn nợ đơn:</span><span id="receipt-debt">${formatVND(remainingDebt)} đ</span></div>
             <div id="receipt-row-total-debt" class="${cfg.showCustomerDebt && totalDebtAfter > 0 ? '' : 'hidden '}flex justify-between text-[11.5px] text-red-600 font-bold"><span>Tổng nợ sau mua:</span><span id="receipt-total-debt">${formatVND(totalDebtAfter)} đ</span></div>
@@ -12648,11 +12726,6 @@ async function renderInvoices(page = 1) {
             (KVStore.data.returns || []).map((r) => [r.invoiceCode, r.code])
         );
         const deliveryIds = new Set((KVStore.data.delivery_orders || []).map((d) => d.invoiceId));
-        const customersMap = new Map();
-        (KVStore.data.customers || []).forEach((c) => {
-            if (c.phone) customersMap.set(c.phone, c.code);
-            if (c.name) customersMap.set(c.name, c.code);
-        });
         const exchangedCodes = new Set();
         (KVStore.data.exchanges || []).forEach((ex) => {
             if (!ex || ex.type !== 'sale') return;
@@ -12677,12 +12750,15 @@ async function renderInvoices(page = 1) {
                 isDelivery: Boolean(
                     inv.cod || inv.channel === 'delivery' || deliveryIds.has(inv.id)
                 ),
-                hasReturned: returnsMap.has(inv.code),
-                returnCode: returnsMap.get(inv.code) || '',
-                customerCode: customersMap.get(inv.phone) || customersMap.get(inv.customer) || '',
+                hasReturned:
+                    inv.status !== 'cancelled' &&
+                    (Boolean(inv.hasReturned) || returnsMap.has(inv.code)),
+                returnCode: inv.status !== 'cancelled' ? returnsMap.get(inv.code) || '' : '',
+                customerCode: customerCodeOf(inv),
                 discount: Number(inv.discount) || 0,
                 redPaid:
-                    inv.status !== 'cancelled' && (Number(inv.paid) || 0) < (Number(inv.total) || 0)
+                    inv.status !== 'cancelled' &&
+                    (Number(inv.paid) || 0) < (Number(inv.total) || 0) - (inv.returnedTotal || 0)
             }));
         if (date !== 'all') {
             filteredList = filteredList.filter((inv) => matchesDateFilter(inv.time, date));
@@ -12911,7 +12987,11 @@ function getDeliveryCreateOrderError(order) {
     const tasks = (KVStore.data?.delivery_tasks || []).filter(
         (t) => t.deliveryId === order.id && t.action === 'create_order'
     );
-    const failed = tasks.find((t) => t.status === 'failed');
+    const failed = tasks.find(
+        (t) => t.status === 'failed' || (t.status === 'unknown' && t.nextAttemptAt == null)
+    );
+    if (failed?.status === 'unknown')
+        return 'Chưa rõ kết quả. Kiểm tra với Viettel Post trước khi gửi lại.';
     return failed ? failed.lastError : '';
 }
 
@@ -12919,6 +12999,16 @@ function getDeliveryCodState(order) {
     const codRec = (KVStore.data?.delivery_cod_records || []).find(
         (c) => c.deliveryId === order.id
     );
+    if (
+        order.codStatus !== 'settled' &&
+        codRec?.status !== 'settled' &&
+        (order.codStatus === 'disputed' ||
+            codRec?.status === 'disputed' ||
+            (order.carrierType !== 'self' &&
+                codRec?.codCollected > 0 &&
+                codRec.codCollected !== order.codRequested))
+    )
+        return { status: 'disputed', record: codRec };
     const status =
         order.codStatus || codRec?.status || (order.codRequested > 0 ? 'unpaid' : 'settled');
     return { status, record: codRec };
@@ -13079,7 +13169,7 @@ function buildDeliveryQuickButtons(order, key, codState) {
                 renderHTML`<button type="button" onclick="event.stopPropagation(); cancelPosDelivery('${key}')" class="px-2 py-1 bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white rounded-lg text-[11.5px] font-medium transition">Hủy</button>`.toString()
             );
         }
-    } else if (order.status === 'handed_over') {
+    } else if (order.status === 'handed_over' && !order.returnRequestId) {
         btns.push(
             renderHTML`<button type="button" onclick="event.stopPropagation(); promptDeliveryStatusChange('${key}', 'delivered')" class="px-2 py-1 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white rounded-lg text-[11.5px] font-semibold transition">Đã giao</button>`.toString()
         );
@@ -13087,7 +13177,9 @@ function buildDeliveryQuickButtons(order, key, codState) {
     if (
         (order.codRequested || 0) > 0 &&
         codState !== 'settled' &&
-        !['cancelled', 'returned'].includes(order.status)
+        ['handed_over', 'delivered'].includes(order.status) &&
+        !order.returnRequestId &&
+        (codState !== 'disputed' || KVStore.user?.role === 'admin')
     ) {
         btns.push(
             renderHTML`<button type="button" onclick="event.stopPropagation(); promptSettleDeliveryCod('${key}')" class="px-2 py-1 bg-amber-50 hover:bg-amber-600 text-amber-800 hover:text-white rounded-lg text-[11.5px] font-semibold transition">Thu COD</button>`.toString()
@@ -13162,7 +13254,7 @@ function renderDeliveryRows(tbody, orders, isAll) {
                 <div class="tabular-nums font-bold ${(order.codRequested || 0) > 0 && codState !== 'settled' ? 'text-rose-600' : 'text-gray-800'}">${formatVND(order.codRequested || 0)} đ</div>
                 <div>${trustedHTML(codBadge)}</div>
             </td>
-            <td class="py-2.5 px-3"><span class="kv-badge ${meta.cls}">${meta.label}</span></td>
+            <td class="py-2.5 px-3"><span class="kv-badge ${meta.cls}">${order.returnRequestId ? (order.returnApproved ? 'Chờ hãng chuyển hoàn' : 'Yêu cầu chuyển hoàn') : meta.label}</span></td>
             <td class="py-2.5 px-3 text-right whitespace-nowrap"><div class="inline-flex items-center gap-1">${trustedHTML(buildDeliveryQuickButtons(order, key, codState))}</div></td>
         `;
         tr.onclick = (e) => {
@@ -13251,19 +13343,28 @@ function buildDeliveryDetailActionButtons(order, key, codState) {
         }
     }
     // Hãng báo "yêu cầu chuyển hoàn" (505): cửa hàng chọn duyệt hoàn hoặc phát tiếp.
-    if (!isSelf && order.shipmentCode && order.status === 'returning') {
+    if (
+        !isSelf &&
+        order.shipmentCode &&
+        order.status === 'handed_over' &&
+        order.returnRequestId &&
+        !order.returnApproved
+    ) {
         actionBtns.push(
             renderHTML`<button type="button" onclick="vtpOrderAction('${key}', 'approve_return', { message: 'Đồng ý cho Viettel Post chuyển hoàn đơn ${order.shipmentCode} về cửa hàng?' })" class="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-[12px] font-bold transition">Duyệt hoàn (VTP)</button>`.toString(),
             renderHTML`<button type="button" onclick="vtpOrderAction('${key}', 'redeliver', { message: 'Yêu cầu Viettel Post phát tiếp đơn ${order.shipmentCode} cho khách?' })" class="px-3 py-1.5 bg-white hover:bg-blue-50 text-[#E04F16] border border-blue-200 rounded-xl text-[12px] font-semibold transition">Phát tiếp (VTP)</button>`.toString()
         );
     }
-    if (order.status === 'handed_over') {
+    if (order.status === 'handed_over' && !order.returnRequestId) {
         actionBtns.push(
             renderHTML`<button type="button" onclick="promptDeliveryStatusChange('${key}', 'delivered')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[12px] font-semibold transition">Xác nhận Giao thành công</button>`.toString(),
             renderHTML`<button type="button" onclick="promptDeliveryStatusChange('${key}', 'returning')" class="px-3 py-1.5 bg-amber-50 hover:bg-amber-600 text-amber-800 hover:text-white border border-amber-200 rounded-xl text-[12px] font-semibold transition">Báo chuyển hoàn</button>`.toString()
         );
     }
-    if (['handed_over', 'returning', 'delivered'].includes(order.status)) {
+    if (
+        !order.returnRequestId &&
+        ['handed_over', 'returning', 'delivered'].includes(order.status)
+    ) {
         actionBtns.push(
             renderHTML`<button type="button" onclick="confirmReturnPosDelivery('${key}')" class="px-3 py-1.5 bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 rounded-xl text-[12px] font-semibold transition">Nhận hàng hoàn &amp; Nhập kho</button>`.toString()
         );
@@ -13271,7 +13372,9 @@ function buildDeliveryDetailActionButtons(order, key, codState) {
     if (
         (order.codRequested || 0) > 0 &&
         codState !== 'settled' &&
-        !['cancelled', 'returned'].includes(order.status)
+        ['handed_over', 'delivered'].includes(order.status) &&
+        !order.returnRequestId &&
+        (codState !== 'disputed' || KVStore.user?.role === 'admin')
     ) {
         actionBtns.push(
             renderHTML`<button type="button" onclick="promptSettleDeliveryCod('${key}', 'transfer')" class="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-[12px] font-bold transition">Đối soát COD (CK)</button>`.toString(),
@@ -13672,9 +13775,10 @@ function openVtpEditModal(id) {
     document.getElementById('vtp-edit-address').value = order.receiverAddress || '';
     document.getElementById('vtp-edit-weight').value = Number(order.weightGram) || 200;
     document.getElementById('vtp-edit-cod').value = Number(order.codRequested) || 0;
+    document.getElementById('vtp-edit-cod').readOnly = true;
     document.getElementById('vtp-edit-note').value = order.note || '';
     document.getElementById('vtp-edit-hint').textContent =
-        `Mã vận đơn ${order.shipmentCode || '—'}. Chỉ sửa được khi Viettel Post chưa lấy hàng.`;
+        `Mã vận đơn ${order.shipmentCode || '—'}. Chỉ sửa khi hãng chưa lấy hàng. COD theo hóa đơn, không sửa tại đây.`;
     document.getElementById('vtp-edit-status').textContent = '';
     modal.classList.remove('hidden');
     captureModalSnapshot('vtp-edit-modal');
@@ -13698,8 +13802,7 @@ async function submitVtpEdit(event) {
         receiverPhone: phoneEl.value.trim(),
         receiverAddress: addrEl.value.trim(),
         note: document.getElementById('vtp-edit-note').value.trim(),
-        weightGram: Number(document.getElementById('vtp-edit-weight').value) || 0,
-        codRequested: Number(document.getElementById('vtp-edit-cod').value) || 0
+        weightGram: Number(document.getElementById('vtp-edit-weight').value) || 0
     };
     if (!payload.receiverName) {
         setFieldValidationError(nameEl, 'Vui lòng nhập tên người nhận.');
@@ -13739,6 +13842,19 @@ async function submitVtpEdit(event) {
 
 // Yêu cầu tạo lại vận đơn Viettel Post sau khi đã sửa lỗi (ví dụ địa chỉ người gửi).
 async function retryCreateVtpOrder(id) {
+    const uncertain = (KVStore.data?.delivery_tasks || []).some(
+        (task) =>
+            task.deliveryId === id && task.action === 'create_order' && task.status === 'unknown'
+    );
+    if (
+        uncertain &&
+        !(await askAction({
+            title: 'Kiểm tra vận đơn trước khi gửi lại',
+            message: 'Chỉ gửi lại khi đã kiểm tra Viettel Post chưa tạo vận đơn cho đơn này.',
+            confirmText: 'Đã kiểm tra, gửi lại'
+        }))
+    )
+        return;
     try {
         await KVStore.request('/api/vtp/requeue', { method: 'POST', body: JSON.stringify({ id }) });
         showToast('Đã gửi lại yêu cầu tạo vận đơn Viettel Post.', 'success');
@@ -13767,6 +13883,19 @@ async function promptHandoverDelivery(id) {
 async function promptSettleDeliveryCod(id, method = 'transfer') {
     const order = (KVStore.data?.delivery_orders || []).find((o) => o.id === id || o.code === id);
     if (!order) return;
+    const { status, record } = getDeliveryCodState(order);
+    let resolution = {};
+    if (status === 'disputed') {
+        if (KVStore.user?.role !== 'admin' || !record)
+            return showToast('Cần quản trị viên đối chiếu khoản COD bị lệch.', 'warning');
+        const resolutionReason = window
+            .prompt(
+                `Hãng báo ${formatVND(record.codCollected)} đ, cần thu ${formatVND(order.codRequested)} đ. Chỉ tiếp tục nếu đã nhận đủ tiền. Ghi lý do chênh lệch:`
+            )
+            ?.trim();
+        if (!resolutionReason) return;
+        resolution = { resolutionReason, reportedAmount: record.codCollected };
+    }
     const methodNames = { transfer: 'Chuyển khoản ngân hàng', cash: 'Tiền mặt', card: 'Thẻ' };
     if (
         !(await askAction({
@@ -13780,7 +13909,8 @@ async function promptSettleDeliveryCod(id, method = 'transfer') {
         await KVStore.command('settleDeliveryCod', {
             id: order.id,
             method,
-            settlementAmount: order.codRequested
+            settlementAmount: order.codRequested,
+            ...resolution
         });
         renderDelivery();
         showToast(`Đã đối soát COD ${formatVND(order.codRequested)} đ vào Sổ quỹ.`, 'success');
@@ -13868,7 +13998,7 @@ function renderInvoiceDetailHtml(inv) {
           ? '<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">Có trả hàng</span>'
           : '<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">Hoàn thành</span>';
 
-    const payments = Array.isArray(inv.payments) ? inv.payments.filter((p) => p.amount > 0) : [];
+    const payments = netInvoicePayments(inv);
     const methodNames = {
         transfer: 'Chuyển khoản (VietQR)',
         cash: 'Tiền mặt',
@@ -13876,9 +14006,11 @@ function renderInvoiceDetailHtml(inv) {
         debt: 'Ghi nợ'
     };
     let paymentMethodLabel = methodNames[inv.paymentMethod] || inv.paymentMethod || 'Tiền mặt';
-    if (payments.length > 1 || inv.paymentMethod === 'multi') {
+    if (payments.length === 1)
+        paymentMethodLabel = methodNames[payments[0].method] || payments[0].method;
+    else if (payments.length > 1) {
         paymentMethodLabel = `Kết hợp (${payments.length} hình thức)`;
-    }
+    } else if (inv.paymentMethod === 'multi') paymentMethodLabel = 'Nhiều hình thức';
 
     const remainingDebt = Math.max(
         0,
@@ -13921,7 +14053,7 @@ function renderInvoiceDetailHtml(inv) {
         .join('');
 
     const paymentsBreakdownHtml =
-        payments.length > 1 || inv.paymentMethod === 'multi'
+        payments.length > 1
             ? `
             <div class="mt-1 pt-1 border-t border-gray-200/60 space-y-0.5">
                 ${payments
@@ -13987,7 +14119,7 @@ function renderInvoiceDetailHtml(inv) {
                             : ''
                     }
                     <div class="flex justify-between"><span class="text-gray-600">Khách đã trả:</span><span class="font-bold font-mono text-emerald-600">${formatVND(inv.paid)} đ</span></div>
-                    ${remainingDebt > 0 ? `<div class="flex justify-between text-rose-600 font-bold"><span class="text-rose-600 font-normal">Còn nợ:</span><span class="font-mono">${formatVND(remainingDebt)} đ</span></div>` : ''}
+                    ${remainingDebt > 0 && !isCancelled ? `<div class="flex justify-between text-rose-600 font-bold"><span class="text-rose-600 font-normal">${inv.cod ? 'COD chưa thu (tiền hàng)' : 'Còn nợ'}:</span><span class="font-mono">${formatVND(remainingDebt)} đ</span></div>` : ''}
                 </div>
             </div>
 
@@ -14022,13 +14154,18 @@ function renderInvoiceDetailHtml(inv) {
                     ${
                         !isCancelled
                             ? (() => {
-                                  const canExchange = invoiceRemainingExchangeQty(inv) > 0;
+                                  const blocked = shipmentBlocksReturn(
+                                      KVStore.data.delivery_orders,
+                                      inv
+                                  );
+                                  const canExchange =
+                                      !blocked && invoiceRemainingExchangeQty(inv) > 0;
                                   return `
                         <button type="button" ${canExchange ? `onclick="openExchangeModal('${escapeHTML(inv.code)}')"` : 'disabled'}
-                            title="${canExchange ? 'Đổi sản phẩm trong hóa đơn này sang sản phẩm khác' : 'Tất cả sản phẩm trong hóa đơn này đã được trả hoặc đổi hết'}"
+                            title="${blocked ? 'Hoàn tất giao hàng và đối soát COD trước khi đổi hàng' : canExchange ? 'Đổi sản phẩm trong hóa đơn này sang sản phẩm khác' : 'Tất cả sản phẩm trong hóa đơn này đã được trả hoặc đổi hết'}"
                             class="px-3 py-1.5 rounded-lg font-bold text-xs inline-flex items-center gap-1.5 transition ${canExchange ? 'bg-violet-600 hover:bg-violet-700 text-white shadow-2xs' : 'bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed'}">
                             ${EXCHANGE_ICON_SVG}
-                            <span>${canExchange ? 'Đổi hàng' : 'Đã đổi/trả hết'}</span>
+                            <span>${blocked ? 'Chờ giao hàng / đối soát COD' : canExchange ? 'Đổi hàng' : 'Đã đổi/trả hết'}</span>
                         </button>
                         <button type="button" onclick="openReturnModal('${escapeHTML(inv.code)}')" class="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg font-semibold text-xs inline-flex items-center gap-1.5 transition">
                             <svg class="size-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3"/></svg>
@@ -14167,7 +14304,7 @@ async function copyCancelledInvoice(code) {
     if (inv.customerId) {
         curTab.customer =
             (KVStore.data.customers || []).find((c) => c.id === inv.customerId) || null;
-    } else if (inv.phone && inv.phone !== 'Tại quầy') {
+    } else if (!Object.hasOwn(inv, 'customerId') && inv.phone && inv.phone !== 'Tại quầy') {
         const matches = (KVStore.data.customers || []).filter(
             (c) => c.phone === inv.phone && c.code !== RETAIL_CUSTOMER_CODE
         );
@@ -14418,6 +14555,9 @@ function validateReturnQty(idx, maxQty) {
 
 function recalculateReturnRefund() {
     if (!currentReturnInvoice) return;
+    const canRefund = hasInvoiceAmounts(currentReturnInvoice);
+    const submit = document.getElementById('ret-submit-btn');
+    if (submit) submit.disabled = !canRefund || isModalSubmitting('return-modal');
     let totalRefund = 0;
     let totalQty = 0;
     let checkedCount = 0;
@@ -14441,6 +14581,10 @@ function recalculateReturnRefund() {
             const selectedImeis = imeiSelect
                 ? Array.from(imeiSelect.selectedOptions, (option) => option.value)
                 : [];
+            if (!canRefund) {
+                if (subtotalEl) subtotalEl.textContent = '—';
+                return;
+            }
             const sub = returnLineRefundPreview(currentReturnInvoice, item, qty, selectedImeis);
             totalRefund += sub;
             if (subtotalEl) subtotalEl.textContent = formatVND(sub);
@@ -14462,16 +14606,20 @@ function recalculateReturnRefund() {
 
     const totalEl = document.getElementById('ret-total-refund');
     if (totalEl) {
+        if (!canRefund) {
+            totalEl.textContent = 'Cần đối soát tổng tiền và số đã trả trước khi hoàn hàng.';
+            return;
+        }
         const prior = (KVStore.data.returns || [])
             .filter((r) => r.invoiceCode === currentReturnInvoice.code)
             .reduce((sum, r) => sum + (r.returnValue ?? r.totalRefund), 0);
         const debt = Math.max(0, currentReturnInvoice.total - prior - currentReturnInvoice.paid);
-        totalEl.textContent = `${formatVND(Math.max(0, totalRefund - debt))} đ hoàn tiền; ${formatVND(Math.min(debt, totalRefund))} đ giảm nợ`;
+        totalEl.textContent = `${formatVND(Math.max(0, totalRefund - debt))} đ hoàn tiền; ${formatVND(Math.min(debt, totalRefund))} đ ${currentReturnInvoice.cod ? 'giảm COD' : 'giảm nợ'}`;
     }
 }
 
 async function submitReturnGoods() {
-    if (!currentReturnInvoice || isModalSubmitting('return-modal')) return;
+    if (!hasInvoiceAmounts(currentReturnInvoice) || isModalSubmitting('return-modal')) return;
     const items = currentReturnInvoice.items
         .map((item, index) => ({
             code: item.code,
@@ -14545,9 +14693,9 @@ function openReturnReceiptModal(slip) {
         const tr = document.createElement('tr');
         tr.className = 'border-b border-gray-100 text-[12px]';
         tr.innerHTML = renderHTML`
-            <td class="py-1.5 pr-1">${idx + 1}. ${item.name}</td>
+        <td class="py-1.5 pr-1">${idx + 1}. ${item.name} ${item.imeis?.join(', ') || ''}</td>
             <td class="py-1.5 px-1 text-center font-bold">${item.qty}</td>
-            <td class="py-1.5 px-1 text-right">${formatVND(item.price)}</td>
+            <td class="py-1.5 px-1 text-right">${item.imeis?.length && item.imeiPrices ? item.imeis.map((s) => formatVND(item.imeiPrices[s] ?? item.price)).join(' / ') : formatVND(item.price)}</td>
             <td class="py-1.5 pl-1 text-right font-bold">${formatVND(item.total)}</td>
         `;
         tbody.appendChild(tr);
@@ -15880,23 +16028,7 @@ function renderExchangeHistorySection(docCode, type) {
 }
 
 function exchangeReturnLineValue(inv, item, returnQty, priorReturnedQty = 0, imeis = null) {
-    const itemQty = Number(item?.qty) || 0;
-    if (!item || itemQty <= 0 || returnQty <= 0) return 0;
-    if (item.imeiPrices && Array.isArray(imeis) && imeis.length && imeis.length === returnQty) {
-        const grossTotal = invoiceLineGross(item);
-        if (grossTotal > 0) {
-            const net = invoiceLineNet(inv, item);
-            const selectedGross = imeis.reduce(
-                (sum, serial) => sum + (Number(item.imeiPrices[serial] ?? item.price) || 0),
-                0
-            );
-            return Math.max(0, Math.round((net * selectedGross) / grossTotal));
-        }
-    }
-    const net = invoiceLineNet(inv, item);
-    const after = Math.round((net * (priorReturnedQty + returnQty)) / itemQty);
-    const before = Math.round((net * priorReturnedQty) / itemQty);
-    return Math.max(0, after - before);
+    return returnLineRefundPreview(inv, item, returnQty, imeis, priorReturnedQty);
 }
 
 function parseSerialListInput(raw) {
@@ -16032,6 +16164,10 @@ function openExchangeModal(invoiceCode) {
     }
     if (inv.status === 'cancelled') {
         showToast('Hóa đơn đã hủy nên không đổi hàng được.', 'error');
+        return;
+    }
+    if (shipmentBlocksReturn(KVStore.data.delivery_orders, inv)) {
+        showToast('Hoàn tất giao hàng và đối soát COD trước khi đổi hàng.', 'warning');
         return;
     }
     if (
@@ -20039,12 +20175,21 @@ let bankState = null,
     bankSequence = 0;
 let bankTimer,
     bankSyncing = false;
+let bankPicker = null;
+function resetBankPicker() {
+    bankPicker = null;
+    bankEl('picks').replaceChildren();
+    bankEl('account-branches').replaceChildren();
+    bankEl('account-modal').querySelector('form').reset();
+    bankEl('account-error').textContent = '';
+}
 function resetBankFilters() {
     bankVoucher = null;
     bankEl('filters').reset();
     bankEl('account-filter').value = '';
 }
 function switchBankTab(tab) {
+    if (bankTab === 'accounts' && tab !== 'accounts') bankEl('config').reset();
     bankTab = tab;
     bankVoucher = null;
     return renderBankWorkspace();
@@ -20054,6 +20199,8 @@ function bankAccountText(account) {
 }
 function clearBankData() {
     ++bankSequence;
+    resetBankPicker();
+    resetBankOpening();
     clearTimeout(bankTimer);
     bankEl('content').hidden = true;
     bankEl('config').hidden = true;
@@ -20077,7 +20224,7 @@ function clearBankData() {
         'voucher'
     ])
         bankEl(id).replaceChildren();
-    for (const id of ['account-modal', 'reconcile-modal']) {
+    for (const id of ['account-modal', 'reconcile-modal', 'opening-modal']) {
         const modal = bankEl(id);
         modal.classList.add('hidden');
         modal.querySelectorAll('input').forEach((input) => (input.value = ''));
@@ -20121,7 +20268,8 @@ async function renderBankWorkspace(offset = 0) {
     bankEl('voucher').hidden = !bankVoucher;
     bankEl('voucher').textContent = bankVoucher ? `Phiếu ${bankVoucher.code} · Xóa lọc` : '';
     bankEl('config').hidden = !admin;
-    bankEl('add-account').hidden = !admin || !settings;
+    bankEl('add-account').hidden = true;
+    bankEl('add-account').disabled = true;
     bankEl('sync-btn').hidden = !admin;
     bankEl('sync-btn').disabled = true;
     bankEl('sync-status').textContent = 'Đang tải dữ liệu ngân hàng…';
@@ -20155,10 +20303,10 @@ async function renderBankWorkspace(offset = 0) {
         if (seq !== bankSequence) return;
         bankState = result;
         if (config) {
-            const { configured, webhookConfigured } = config.config;
-            bankEl('config-status').textContent =
-                `API Token: ${configured ? 'đã lưu' : 'chưa có'} · Webhook: ${webhookConfigured ? 'đã lưu khóa' : 'chưa có khóa'}`;
-            bankEl('webhook-url').value = location.origin + '/api/sepay/webhook';
+            bankState.config = config.config;
+            bankEl('add-account').hidden = !config.config.configured;
+            bankEl('add-account').disabled = false;
+            toggleBankConfig(!config.config.configured);
         }
         const accounts = bankEl('account-filter');
         const value = settings ? '' : accounts.value;
@@ -20167,6 +20315,8 @@ async function renderBankWorkspace(offset = 0) {
             ...result.accounts.map((a) => new Option(bankAccountText(a), a.id))
         );
         accounts.value = value;
+        bankEl('sync-btn').hidden =
+            !admin || (settings && (!result.accounts.length || !config?.config.configured));
         bankEl('sync-btn').disabled = bankSyncing || !result.accounts.length;
         renderBankPanels();
         bankEl('content').hidden = false;
@@ -20190,7 +20340,14 @@ function renderBankPanels() {
           : 'Không có giao dịch phù hợp.';
     const accountList = bankEl(bankTab === 'accounts' ? 'accounts-list' : 'balance-list');
     accountList.replaceChildren();
-    if (!shown.length) accountList.textContent = empty;
+    if (!shown.length) {
+        accountList.textContent =
+            bankTab === 'accounts' && bankState.config
+                ? bankState.config.configured
+                    ? 'Chi nhánh này chưa có tài khoản. Bấm “Chọn từ SePay” để liên kết bằng Token đã lưu.'
+                    : 'Lưu API Token SePay để chọn tài khoản cho chi nhánh này.'
+                : empty;
+    }
     for (const a of shown) {
         const row = document.createElement('div');
         const branches = KVStore.data.branches
@@ -20198,14 +20355,32 @@ function renderBankPanels() {
             .map((b) => b.name)
             .join(', ');
         row.className = 'bank-line';
-        row.innerHTML = renderHTML`<div>${bankAccountText(a)}<small>${branches}</small></div><div><strong>${a.balance == null ? '—' : bankVnd(a.balance)}</strong><small>${a.balanceAt || 'Chưa có số dư'}</small></div>`;
+        const manual = a.openingBalance != null;
+        const source = manual
+            ? `Tự tính từ ${a.openingDate.split('-').reverse().join('/')}${a.currentAt ? ' ' + a.currentAt.slice(11) : ''}`
+            : a.balance == null
+              ? 'Chưa có số dư'
+              : `SePay · ${a.balanceAt || '—'}`;
+        row.innerHTML = renderHTML`<div>${bankAccountText(a)}<small>${branches}</small></div><div class="bank-balance"><strong>${a.balance == null ? '—' : bankVnd(a.balance)}</strong><small>${source}</small></div>`;
         if (bankTab === 'accounts' && KVStore.user.role === 'admin') {
-            const button = document.createElement('button');
-            button.className = 'bank-link';
-            button.textContent = 'Đồng bộ';
-            button.disabled = bankSyncing;
-            button.onclick = () => syncBankTransactions(a.id);
-            row.append(button);
+            const actions = document.createElement('div');
+            actions.className = 'bank-account-actions';
+            const opening = document.createElement('button');
+            opening.type = 'button';
+            opening.className = 'bank-link';
+            opening.textContent = 'Sửa số dư';
+            opening.setAttribute('aria-label', `${opening.textContent} · ${bankAccountText(a)}`);
+            opening.onclick = () => openBankOpening(a);
+            actions.append(opening);
+            if (bankState.config?.configured) {
+                const button = document.createElement('button');
+                button.className = 'bank-link';
+                button.textContent = 'Đồng bộ';
+                button.disabled = bankSyncing;
+                button.onclick = () => syncBankTransactions(a.id);
+                actions.append(button);
+            }
+            row.append(actions);
         }
         accountList.append(row);
     }
@@ -20253,27 +20428,282 @@ function renderBankPanels() {
         list.append(row);
     }
 }
+let bankOpening = null;
+function resetBankOpening() {
+    bankOpening = null;
+    bankEl('opening-modal').querySelector('form').reset();
+    for (const id of ['account', 'status', 'error', 'in', 'out', 'total'])
+        bankEl(`opening-${id}`).textContent = '';
+}
+async function openBankOpening(account) {
+    const modal = bankEl('opening-modal');
+    if (KVStore.user?.role !== 'admin' || isModalSubmitting(modal.id)) return;
+    resetBankOpening();
+    bankOpening = {
+        account,
+        request: 0,
+        mode: 'current',
+        values: {
+            current: account.balance == null ? '' : formatVND(account.balance),
+            day:
+                account.currentAt || account.openingBalance == null
+                    ? ''
+                    : formatVND(account.openingBalance)
+        }
+    };
+    const date = bankEl('opening-date');
+    const amount = bankEl('opening-amount');
+    date.max = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).format(
+        new Date()
+    );
+    date.value = account.currentAt ? date.max : account.openingDate || date.max;
+    amount.value = bankOpening.values.current;
+    bankEl('opening-account').textContent =
+        `${bankAccountText(account)} · ${account.balance == null ? 'Chưa có số dư' : 'Đang hiển thị ' + bankVnd(account.balance)}`;
+    bankEl('opening-remove').hidden = account.openingBalance == null;
+    modal.classList.remove('hidden');
+    modal.querySelector('form').scrollTop = 0;
+    const preview = switchBankOpeningMode('current');
+    captureModalSnapshot(modal.id);
+    await preview;
+}
+function switchBankOpeningMode(mode) {
+    const draft = bankOpening;
+    if (!draft || isModalSubmitting('bank-opening-modal')) return;
+    const amount = bankEl('opening-amount');
+    draft.values[draft.mode] = amount.value;
+    draft.mode = mode;
+    amount.value = draft.values[mode];
+    const current = mode === 'current';
+    bankEl('opening-current').setAttribute('aria-pressed', String(current));
+    bankEl('opening-day').setAttribute('aria-pressed', String(!current));
+    bankEl('opening-date-group').hidden = bankEl('opening-date').disabled = current;
+    bankEl('opening-in-row').hidden = bankEl('opening-out-row').hidden = current;
+    bankEl('opening-label').textContent = current ? 'Số dư hiện tại (đ)' : 'Số dư đầu ngày (đ)';
+    bankEl('opening-guide').textContent = current
+        ? 'Nhập số dư đang hiển thị trên ứng dụng ngân hàng. NKiot chỉ cộng, trừ các giao dịch phát sinh sau khi lưu.'
+        : 'Nhập số dư lúc 00:00 giờ Việt Nam, trước giao dịch đầu tiên trong ngày.';
+    amount.focus();
+    amount.select();
+    return previewBankOpening();
+}
+function openingAmount() {
+    const raw = bankEl('opening-amount').value.trim();
+    if (!/^-?(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(raw)) return null;
+    const value = Number(raw.replaceAll('.', ''));
+    return Number.isSafeInteger(value) ? value : null;
+}
+function formatBankOpening() {
+    const value = openingAmount();
+    if (value != null) bankEl('opening-amount').value = formatVND(value);
+}
+function renderBankOpening() {
+    const draft = bankOpening;
+    const save = bankEl('opening-save');
+    save.disabled = true;
+    if (
+        !draft?.flow ||
+        draft.day !== bankEl('opening-date').value ||
+        isModalSubmitting('bank-opening-modal')
+    )
+        return;
+    const value = openingAmount();
+    const current = draft.mode === 'current';
+    const expectedBalance =
+        current || value == null ? value : value + (draft.flow.incoming - draft.flow.outgoing);
+    const valid = Number.isSafeInteger(expectedBalance);
+    bankEl('opening-total').textContent = valid ? bankVnd(expectedBalance) : '—';
+    bankEl('opening-error').textContent =
+        !valid && bankEl('opening-amount').value
+            ? 'Nhập số nguyên đồng hợp lệ, ví dụ 10.000.000 hoặc 0.'
+            : '';
+    if (
+        !valid ||
+        (current && draft.account.openingBalance != null && value === draft.flow.balance) ||
+        (!current &&
+            !draft.account.currentAt &&
+            draft.day === draft.account.openingDate &&
+            value === draft.account.openingBalance)
+    )
+        return;
+    save.disabled = false;
+    if (current)
+        return {
+            mode: 'current',
+            amount: value,
+            expectedBalance,
+            statementCount: draft.flow.count
+        };
+    return { openingDate: draft.day, amount: value, expectedBalance };
+}
+async function previewBankOpening() {
+    const draft = bankOpening;
+    if (!draft || isModalSubmitting('bank-opening-modal')) return;
+    const request = ++draft.request;
+    const date = bankEl('opening-date');
+    const current = draft.mode === 'current';
+    draft.day = date.value;
+    draft.flow = null;
+    bankEl('opening-preview').hidden = bankEl('opening-retry').hidden = true;
+    bankEl('opening-save').disabled = true;
+    bankEl('opening-status').textContent = '';
+    bankEl('opening-error').textContent = '';
+    if (!current && (!date.value || date.value > date.max)) {
+        bankEl('opening-error').textContent = 'Chọn ngày bắt đầu không sau hôm nay.';
+        return;
+    }
+    bankEl('opening-status').textContent = 'Đang kiểm tra sao kê…';
+    try {
+        const params = new URLSearchParams({ accountId: draft.account.id, mode: draft.mode });
+        if (!current) params.set('openingDate', draft.day);
+        const { preview } = await KVStore.request('/api/bank/opening-balance?' + params);
+        if (bankOpening !== draft || draft.request !== request) return;
+        if (preview.version !== draft.account.openingVersion)
+            throw Error('Mốc đã thay đổi. Đóng cửa sổ và tải lại danh sách tài khoản.');
+        if (current && Object.hasOwn(preview, 'balance')) {
+            const amount = bankEl('opening-amount');
+            const previous = draft.currentDefault ?? draft.account.balance;
+            const unchanged = amount.value === (previous == null ? '' : formatVND(previous));
+            draft.currentDefault = preview.balance;
+            bankEl('opening-account').textContent =
+                `${bankAccountText(draft.account)} · ${preview.balance == null ? 'Chưa có số dư' : 'Đang hiển thị ' + bankVnd(preview.balance)}`;
+            if (unchanged) {
+                amount.value = draft.values.current =
+                    preview.balance == null ? '' : formatVND(preview.balance);
+                if (document.activeElement === amount) amount.select();
+            }
+        }
+        draft.flow = preview;
+        bankEl('opening-status').textContent = current
+            ? ''
+            : `${preview.count} giao dịch từ 00:00 ngày ${draft.day.split('-').reverse().join('/')}`;
+        bankEl('opening-in').textContent = current ? '' : bankVnd(preview.incoming);
+        bankEl('opening-out').textContent = current ? '' : bankVnd(preview.outgoing);
+        bankEl('opening-preview').hidden = false;
+        renderBankOpening();
+    } catch (error) {
+        if (bankOpening !== draft || draft.request !== request) return;
+        bankEl('opening-status').textContent = '';
+        bankEl('opening-error').textContent = error.message;
+        bankEl('opening-retry').hidden = false;
+    }
+}
+async function saveBankOpening(clear = false) {
+    const draft = bankOpening;
+    const modal = bankEl('opening-modal');
+    if (!draft || isModalSubmitting(modal.id) || KVStore.user?.role !== 'admin') return;
+    const { account } = draft;
+    const change = clear ? { clear: true } : renderBankOpening();
+    if (!change) return;
+    if (clear) {
+        const ok = await askAction({
+            title: 'Bỏ mốc số dư thủ công?',
+            message: `${bankAccountText(account)} sẽ dùng lại số dư SePay. Nếu SePay không cung cấp, số dư sẽ hiển thị “—”. Sao kê và Sổ quỹ không thay đổi.`,
+            confirmText: 'Bỏ mốc'
+        });
+        if (!ok || draft !== bankOpening || isModalSubmitting(modal.id)) return;
+    }
+    setModalSubmitting(modal.id, true);
+    const controls = [...modal.querySelectorAll('button:enabled,input:enabled')];
+    controls.forEach((el) => (el.disabled = true));
+    try {
+        await bankPost('opening-balance', {
+            accountId: account.id,
+            version: account.openingVersion,
+            ...change
+        });
+    } catch (error) {
+        if (draft !== bankOpening) return;
+        draft.flow = null;
+        ++draft.request;
+        bankEl('opening-preview').hidden = true;
+        bankEl('opening-status').textContent = '';
+        bankEl('opening-error').textContent = error.message;
+        bankEl('opening-retry').hidden = false;
+        bankEl('opening-error').focus();
+        return;
+    } finally {
+        setModalSubmitting(modal.id, false);
+        controls.forEach((el) => (el.disabled = false));
+        bankEl('opening-save').disabled = true;
+    }
+    if (draft !== bankOpening) return;
+    await closeModalWithCheck(modal.id, true);
+    showToast(clear ? 'Đã bỏ mốc số dư.' : 'Đã cập nhật số dư.', 'success');
+    await renderBankWorkspace();
+}
 function bankPost(path, payload) {
     return KVStore.request(`/api/bank/${path}`, { method: 'POST', body: JSON.stringify(payload) });
 }
+function toggleBankConfig(expanded) {
+    if (!bankState?.config || KVStore.user?.role !== 'admin') return;
+    const { configured, webhookConfigured } = bankState.config;
+    const fields = bankEl('config-fields');
+    const toggle = bankEl('config-toggle');
+    const editing = !configured || (expanded ?? fields.hidden);
+    if (!editing) bankEl('config').reset();
+    fields.disabled = fields.hidden = !editing;
+    toggle.hidden = !configured;
+    toggle.setAttribute('aria-expanded', String(editing));
+    toggle.textContent = editing ? 'Hủy chỉnh sửa' : 'Đổi cấu hình';
+    const status = bankEl('config-status');
+    delete status.dataset.error;
+    status.textContent = `API Token: ${configured ? 'đã lưu' : 'chưa có'} · Webhook: ${webhookConfigured ? 'đã lưu khóa' : 'chưa có khóa'}`;
+    bankEl('sepay-token').required = !configured;
+    bankEl('token-help').textContent = configured
+        ? 'Để trống để dùng Token đã lưu. Chỉ nhập khi cần thay Token.'
+        : 'Lấy Token từ Cấu hình công ty → API Access trên SePay.';
+    const local =
+        location.protocol !== 'https:' ||
+        /(^|\.)localhost$|^127\.|^\[::1\]$/.test(location.hostname);
+    bankEl('webhook-url').closest('label').hidden = local;
+    bankEl('webhook-url').value = local ? '' : location.origin + '/api/sepay/webhook';
+    bankEl('webhook-help').hidden = !local;
+    if (expanded === undefined && editing) bankEl('sepay-token').focus();
+}
 async function saveBankConfig() {
     const form = bankEl('config');
-    const button = form.querySelector('button');
-    if (button.disabled || KVStore.user?.role !== 'admin') return;
+    const button = form.querySelector('[type=submit]');
+    if (button.disabled || bankEl('config-fields').disabled || KVStore.user?.role !== 'admin')
+        return;
     const apiToken = bankEl('sepay-token').value.trim();
     const webhookSecret = bankEl('sepay-secret').value.trim();
     if (!apiToken && !webhookSecret)
         return showToast('Nhập API Token hoặc API Key webhook.', 'warning');
+    const context = bankContext;
+    const status = bankEl('config-status');
+    delete status.dataset.error;
+    status.textContent = apiToken
+        ? 'Đang kiểm tra Token và lấy tài khoản từ SePay…'
+        : 'Đang lưu cấu hình…';
     button.disabled = true;
+    bankEl('config-toggle').disabled = true;
+    bankEl('add-account').disabled = true;
     try {
-        await bankPost('config', { apiToken, webhookSecret });
+        const result = await bankPost('config', { apiToken, webhookSecret });
+        if (context !== bankContext) return;
         form.reset();
-        showToast('Đã lưu cấu hình SePay.', 'success');
+        if (!Array.isArray(result.choices)) showToast('Đã lưu cấu hình SePay.', 'success');
+        if (state.currentView !== 'bank' || bankTab !== 'accounts') return;
         await renderBankWorkspace();
+        if (
+            Array.isArray(result.choices) &&
+            context === bankContext &&
+            state.currentView === 'bank' &&
+            bankTab === 'accounts' &&
+            bankState?.config?.configured
+        ) {
+            await openBankAccountForm(result.choices);
+        }
     } catch (error) {
-        bankEl('config-status').textContent = error.message;
+        if (context !== bankContext) return;
+        status.dataset.error = 'true';
+        status.textContent = error.message;
+        if (apiToken) bankEl('sepay-token').focus();
     } finally {
         button.disabled = false;
+        bankEl('config-toggle').disabled = false;
+        if (context === bankContext) bankEl('add-account').disabled = !bankState?.config;
     }
 }
 async function syncBankTransactions(accountId = bankEl('account-filter').value) {
@@ -20307,12 +20737,35 @@ async function syncBankTransactions(accountId = bankEl('account-filter').value) 
         }
     }
 }
-function openBankAccountForm() {
-    if (KVStore.user?.role !== 'admin') return;
+async function openBankAccountForm(choices) {
     const modal = bankEl('account-modal');
-    modal.querySelectorAll('input:not([type=checkbox])').forEach((input) => (input.value = ''));
+    if (
+        KVStore.user?.role !== 'admin' ||
+        !bankState?.config?.configured ||
+        isModalSubmitting(modal.id)
+    )
+        return;
+    if (
+        !choices &&
+        !bankEl('config-fields').hidden &&
+        (bankEl('sepay-token').value.trim() || bankEl('sepay-secret').value.trim())
+    ) {
+        bankEl('config-status').textContent =
+            'Lưu hoặc hủy chỉnh sửa cấu hình trước khi chọn tài khoản.';
+        bankEl('config').querySelector('[type=submit]').focus();
+        return;
+    }
+    resetBankPicker();
+    const picker = { choices: [] };
+    bankPicker = picker;
+    bankEl('branch-group').hidden = true;
+    bankEl('repair-note').hidden = bankEl('retry').hidden = true;
+    bankEl('account-count').textContent = '';
+    bankEl('account-submit').disabled = true;
+    bankEl('account-submit').textContent = 'Liên kết';
+    const status = bankEl('discovery-status');
+    status.textContent = 'Đang lấy tài khoản từ SePay…';
     const box = bankEl('account-branches');
-    box.replaceChildren();
     for (const branch of KVStore.data.branches) {
         const label = document.createElement('label');
         const input = document.createElement('input');
@@ -20323,36 +20776,111 @@ function openBankAccountForm() {
         box.append(label);
     }
     modal.classList.remove('hidden');
+    modal.querySelector('.bank-body').scrollTop = 0;
+    modal.querySelector('button').focus();
     captureModalSnapshot(modal.id);
-    bankEl('account-label').focus();
+    try {
+        const rows = choices ?? (await bankPost('sepay-accounts', {})).choices;
+        if (bankPicker !== picker || modal.classList.contains('hidden')) return;
+        picker.choices = rows;
+        const labels = {
+            linked: 'Đã liên kết',
+            inactive: 'Tạm khóa',
+            conflict: 'Trùng số hoặc khác ngân hàng',
+            repair: 'Cập nhật mã'
+        };
+        const list = bankEl('picks');
+        for (const [index, row] of rows.entries()) {
+            const label = document.createElement('label');
+            const input = document.createElement('input');
+            input.type = 'checkbox';
+            input.value = String(index);
+            input.disabled = !['add', 'repair'].includes(row.action);
+            const text = document.createElement('span');
+            text.innerHTML = renderHTML`<strong>${row.bankName}</strong> · ${row.accountNumber}<small>${row.label}</small>`;
+            label.append(input, text);
+            if (labels[row.action]) {
+                const badge = document.createElement('small');
+                badge.textContent = labels[row.action];
+                label.append(badge);
+            }
+            list.append(label);
+        }
+        const first = list.querySelector('input:enabled');
+        status.textContent = !rows.length
+            ? 'SePay chưa có tài khoản. Thêm tài khoản trên SePay rồi tải lại.'
+            : first
+              ? 'Chọn một hoặc nhiều tài khoản cần liên kết.'
+              : 'Không có tài khoản nào có thể liên kết thêm.';
+        if (choices) status.textContent = `Đã lưu cấu hình SePay. ${status.textContent}`;
+        if (rows.length === 100)
+            status.textContent += ' Đang hiển thị tối đa 100 tài khoản gần nhất.';
+        bankEl('retry').hidden = !!first;
+        refreshBankSelection();
+        captureModalSnapshot(modal.id);
+    } catch (error) {
+        if (picker !== bankPicker) return;
+        status.textContent = '';
+        bankEl('account-error').textContent = error.message;
+        bankEl('retry').hidden = false;
+    }
+}
+function refreshBankSelection() {
+    if (!bankPicker) return;
+    const { choices } = bankPicker;
+    const selected = [...bankEl('picks').querySelectorAll('input:checked:enabled')].map(
+        (input) => choices[Number(input.value)]
+    );
+    const branchIds = [...bankEl('account-branches').querySelectorAll('input:checked')].map(
+        (input) => input.value
+    );
+    const needsBranches = selected.some((a) => a.action === 'add');
+    const repairs = selected.some((a) => a.action === 'repair');
+    const valid = selected.length > 0 && (!needsBranches || branchIds.length > 0);
+    bankEl('branch-group').hidden = !needsBranches;
+    bankEl('repair-note').hidden = !repairs;
+    bankEl('account-count').textContent =
+        needsBranches && !branchIds.length
+            ? 'Chọn ít nhất một chi nhánh'
+            : `Đã chọn ${selected.length} tài khoản`;
+    bankEl('account-submit').textContent = repairs ? 'Cập nhật liên kết' : 'Liên kết';
+    bankEl('account-submit').disabled = !valid || isModalSubmitting('bank-account-modal');
+    if (!valid) return;
+    return { selected, branchIds: needsBranches ? branchIds : [] };
 }
 function closeBankAccountForm() {
     return closeModalWithCheck('bank-account-modal');
 }
 async function saveBankAccount() {
     const modal = bankEl('account-modal');
-    if (isModalSubmitting(modal.id)) return;
-    const branchIds = [...bankEl('account-branches').querySelectorAll('input:checked')].map(
-        (e) => e.value
-    );
+    if (isModalSubmitting(modal.id) || modal.classList.contains('hidden')) return;
+    const picker = bankPicker;
+    const payload = refreshBankSelection();
+    if (!payload) return;
+    const controls = [...modal.querySelectorAll('input:enabled,button:enabled')];
+    controls.forEach((el) => (el.disabled = true));
+    bankEl('account-error').textContent = '';
+    bankEl('account-count').textContent = 'Đang lưu…';
     setModalSubmitting(modal.id, true);
     try {
-        await bankPost('accounts', {
-            label: bankEl('account-label').value,
-            accountNumber: bankEl('account-number').value,
-            bankName: bankEl('account-bank').value,
-            providerAccountId: bankEl('account-provider-id').value,
-            branchIds
-        });
+        const result = await bankPost('accounts', payload);
+        if (picker !== bankPicker) return;
         clearModalSnapshot(modal.id);
         modal.classList.add('hidden');
-        showToast('Đã thêm tài khoản ngân hàng.', 'success');
-        await renderBankWorkspace();
+        resetBankPicker();
+        showToast(`Đã lưu ${result.added + result.repaired} liên kết SePay.`, 'success');
     } catch (error) {
-        showToast(error.message, 'error');
+        if (picker !== bankPicker) return;
+        bankEl('account-error').textContent = error.message;
+        if (error.status === 409) bankEl('retry').hidden = false;
+        bankEl('account-error').focus();
+        return;
     } finally {
         setModalSubmitting(modal.id, false);
+        controls.forEach((el) => (el.disabled = false));
+        if (picker === bankPicker) refreshBankSelection();
     }
+    await renderBankWorkspace();
 }
 
 function closeBankReconcileModal() {
@@ -22346,18 +22874,21 @@ function invoiceLineNet(inv, item) {
 function invoiceLineGross(item) {
     return Number.isFinite(item?.total) ? item.total : (item?.qty || 0) * (item?.price || 0);
 }
-function returnLineRefundPreview(inv, item, qty, selectedImeis = []) {
-    if (!item || qty <= 0) return 0;
-    const net = invoiceLineNet(inv, item);
-    if (item.imeiPrices && selectedImeis.length) {
-        const grossTotal = invoiceLineGross(item);
-        const selectedGross = selectedImeis.reduce(
-            (sum, serial) => sum + (Number(item.imeiPrices[serial] ?? item.price) || 0),
-            0
-        );
-        return grossTotal > 0 ? Math.round((net * selectedGross) / grossTotal) : 0;
-    }
-    return Math.round((net * qty) / item.qty);
+function returnLineRefundPreview(inv, item, qty, selectedImeis = [], priorQty) {
+    if (!item || !item.qty || qty <= 0) return 0;
+    const priorLines = (KVStore.data.returns || [])
+        .filter((r) => r.invoiceCode === inv.code)
+        .flatMap((r) => (r.items || []).filter((i) => i.code === item.code));
+    const returned = priorQty ?? priorLines.reduce((sum, line) => sum + line.qty, 0);
+    return cumulativeRefund(
+        invoiceLineNet(inv, item),
+        invoiceLineGross(item),
+        item,
+        qty,
+        selectedImeis,
+        priorLines,
+        returned
+    );
 }
 function guardMutation(fn) {
     return async function (...args) {

@@ -834,7 +834,7 @@ function getAllData() {
         inv.returnedTotal = slips.length
             ? slips.reduce((sum, r) => sum + (r.returnValue ?? r.totalRefund), 0)
             : inv.returnedTotal || 0;
-        if (!inv.customerId && inv.phone && inv.phone !== 'Tại quầy') {
+        if (!Object.hasOwn(inv, 'customerId') && inv.phone && inv.phone !== 'Tại quầy') {
             const matches = customersByPhone.get(inv.phone) || [];
             if (matches.length === 1) inv.customerId = matches[0].id;
         }

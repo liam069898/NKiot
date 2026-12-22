@@ -76,6 +76,56 @@ test('filters match returned flags, return documents, Vietnamese search and date
     assert.equal(query({ date: 'today' }).total, 120);
     assert.equal(query({ date: 'yesterday' }).total, 0);
 });
+test('counter includes invoices without a channel unless linked to a delivery', () => {
+    const data = db.getAllData();
+    data.invoices[0].cod = true;
+    data.invoices[1].channel = 'delivery';
+    db.saveAllData(data);
+    assert.equal(query({ channel: 'delivery' }).total, 2);
+    assert.equal(query({ channel: 'counter' }).total, 118);
+    assert.equal(query({ channel: 'counter' }).rows[0].id, 'I2');
+});
+test('invoice customer code and search prefer ID, never namesakes or guest recipients', () => {
+    const data = db.getAllData();
+    data.customers = ['1', '2'].map((n) => ({
+        id: 'C' + n,
+        code: 'KH' + n,
+        name: 'An',
+        phone: '090' + n
+    }));
+    data.invoices = data.invoices.slice(0, 4).map((i) => ({ ...i, customer: 'An', phone: '0902' }));
+    Object.assign(data.invoices[0], { customerId: 'C2', phone: '0901' });
+    data.invoices[1].customerId = null;
+    data.invoices[3].phone = '';
+    db.saveAllData(data);
+    assert.deepEqual(
+        query().rows.map((r) => r.customerCode),
+        ['KH2', '', 'KH2', '']
+    );
+    assert.equal(query({ customer: 'KH1' }).total, 0);
+    assert.deepEqual(
+        query({ customer: 'KH2' }).rows.map((r) => r.id),
+        ['I0', 'I2']
+    );
+});
+test('cancellation slips do not mark a cancelled invoice as a sales return', () => {
+    const data = db.getAllData();
+    data.invoices[1].hasReturned = true;
+    data.returns.push({
+        id: 'CANCEL',
+        code: 'CANCEL',
+        invoiceCode: 'HD1',
+        branch: 'A',
+        items: [],
+        totalRefund: 10,
+        isCancellation: true
+    });
+    db.saveAllData(data);
+    const [row] = query({ status: 'cancelled' }).rows;
+    assert.equal(row.hasReturned, false);
+    assert.equal(row.returnCode, '');
+    assert.equal(query({ status: 'returned' }).total, 2);
+});
 test('invalid parameters and stale revisions fail explicitly', () => {
     for (const input of [
         { page: '0' },

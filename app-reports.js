@@ -926,8 +926,11 @@ function renderSalesReportTab(
     // 4. Side Chart: Payment breakdown
     const methods = { cash: 0, transfer: 0, card: 0, unknown: 0 };
     let debtTotal = 0;
+    let codTotal = 0;
     validInvoices.forEach((inv) => {
-        debtTotal += Math.max(0, inv.total - (inv.returnedTotal || 0) - inv.paid);
+        const due = Math.max(0, inv.total - (inv.returnedTotal || 0) - inv.paid);
+        if (inv.cod) codTotal += due;
+        else debtTotal += due;
         const payments =
             inv.payments && inv.payments.length > 0
                 ? inv.payments
@@ -957,6 +960,13 @@ function renderSalesReportTab(
             barClass: 'bg-indigo-600'
         }
     ];
+    if (codTotal > 0)
+        revBreakdown.push({
+            label: 'COD chưa thu (tiền hàng)',
+            value: codTotal,
+            dotClass: 'bg-amber-500',
+            barClass: 'bg-amber-500'
+        });
     if (methods.unknown > 0) {
         revBreakdown.push({
             label: 'Phương thức khác / Chưa xác định',
@@ -1833,7 +1843,7 @@ function renderInventoryReportTab(data, currentBranch, branchProducts, dateFilte
             : (p.stock || 0) * (p.price || 0));
     const totalCostVal = products.reduce((sum, p) => sum + costValue(p), 0);
     const totalRetailVal = products.reduce((sum, p) => sum + retailValue(p), 0);
-    const potentialProfit = Math.max(0, totalRetailVal - totalCostVal);
+    const potentialProfit = totalRetailVal - totalCostVal;
     const invMargin =
         totalRetailVal > 0 ? ((potentialProfit / totalRetailVal) * 100).toFixed(1) : '0.0';
 
