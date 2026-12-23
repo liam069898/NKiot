@@ -394,11 +394,14 @@ function renderBreakdownBars(containerId, items) {
         return;
     }
 
-    const total = items.reduce((a, b) => a + (b.value || 0), 0) || 1;
+    const absTotal = items.reduce((a, b) => a + Math.abs(Number(b.value) || 0), 0);
 
     container.innerHTML = items
         .map((it) => {
-            const pct = Math.min(100, Math.round(((it.value || 0) / total) * 100));
+            const val = Number(it.value) || 0;
+            const rawPct = absTotal > 0 ? Math.round((val / absTotal) * 100) : 0;
+            const pct = Math.max(-100, Math.min(100, rawPct));
+            const barWidth = Math.max(0, Math.min(100, Math.abs(pct)));
             const unitSuffix = it.unit !== undefined ? it.unit : 'đ';
             return renderHTML`
             <div class="space-y-1">
@@ -407,10 +410,10 @@ function renderBreakdownBars(containerId, items) {
                         <span class="w-2 h-2 rounded-full ${it.dotClass || 'bg-blue-500'}"></span>
                         <span class="truncate">${it.label}</span>
                     </span>
-                    <span class="font-bold text-gray-900 tabular-nums flex-shrink-0">${formatVND(it.value)}${unitSuffix ? ` ${unitSuffix}` : ''} <span class="text-gray-400 font-normal">(${pct}%)</span></span>
+                    <span class="font-bold text-gray-900 tabular-nums flex-shrink-0">${formatVND(val)}${unitSuffix ? ` ${unitSuffix}` : ''} <span class="text-gray-400 font-normal">(${pct}%)</span></span>
                 </div>
                 <div class="h-2 w-full bg-gray-100 rounded-full overflow-hidden">
-                    <div style="width: ${pct}%;" class="h-full rounded-full transition-all duration-500 ${it.barClass || 'bg-[#FE9F43]'}"></div>
+                    <div style="width: ${barWidth}%;" class="h-full rounded-full transition-all duration-500 ${it.barClass || 'bg-[#FE9F43]'}"></div>
                 </div>
             </div>
         `;
@@ -445,7 +448,7 @@ function exportCurrentReport() {
     if (!thead || !tbody) return;
 
     const headers = Array.from(thead.querySelectorAll('th')).map(
-        (th) => `"${th.innerText.replace(/"/g, '""').trim()}"`
+        (th) => `"${(th.innerText || th.textContent || '').replace(/"/g, '""').trim()}"`
     );
     const rows = Array.from(tbody.querySelectorAll('tr')).filter((r) => r.style.display !== 'none');
 
@@ -457,7 +460,10 @@ function exportCurrentReport() {
     const csvRows = [headers.join(',')];
     rows.forEach((r) => {
         const cols = Array.from(r.querySelectorAll('td')).map((td) => {
-            let txt = td.innerText.replace(/"/g, '""').replace(/\n/g, ' ').trim();
+            let txt = (td.innerText || td.textContent || '')
+                .replace(/"/g, '""')
+                .replace(/\n/g, ' ')
+                .trim();
             if (/^[=+\-@\t\r]/.test(txt)) {
                 txt = "'" + txt;
             }
@@ -470,6 +476,7 @@ function exportCurrentReport() {
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
+    link.href = url;
     const dateFilter = document.getElementById('rep-date-filter')?.value || 'this_month';
     const customFrom = document.getElementById('rep-date-from')?.value;
     const customTo = document.getElementById('rep-date-to')?.value;
@@ -702,8 +709,10 @@ function renderReports() {
             if (!item.costPrice && p.costPrice) item.costPrice = p.costPrice;
         });
         branchProducts = Array.from(prodMap.values()).map((item) => {
-            item.costPrice = item.stock ? item.costValue / item.stock : 0;
-            item.price = item.stock ? item.retailValue / item.stock : 0;
+            if (item.stock > 0) {
+                item.costPrice = item.costValue / item.stock;
+                item.price = item.retailValue / item.stock;
+            }
             item.branchBreakdown = item.branchStocks
                 .map((b) => `${b.branch}: ${b.stock}`)
                 .join(' · ');
@@ -1107,18 +1116,20 @@ function renderProductsReportTab(
         )
         .forEach((r) =>
             (r.items || []).forEach((it) => {
-                if (!prodMap[it.code])
+                if (!prodMap[it.code]) {
+                    const existing = productsByCode.get(it.code);
                     prodMap[it.code] = {
                         code: it.code,
-                        name: it.name,
-                        category: '',
-                        stock: 0,
-                        minStock: 0,
+                        name: it.name || existing?.name || it.code,
+                        category: existing?.category || 'Chung',
+                        stock: existing ? existing.stock || 0 : 0,
+                        minStock: existing ? existing.minStock || 0 : 0,
                         qty: 0,
                         revenue: 0,
                         totalCost: 0,
                         unknownCost: false
                     };
+                }
                 const p = prodMap[it.code];
                 p.qty -= it.qty;
                 p.revenue -= it.total ?? it.qty * it.price;

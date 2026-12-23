@@ -44,10 +44,14 @@ function decrypt(value) {
     }
 }
 
-// Giá trị thật dùng khi gọi API (password/token đã giải mã).
+// Giá trị thật dùng khi gọi API (password/token/webhookSecret đã giải mã).
 function getResolvedConfig() {
     const stored = getConfig();
-    const webhookSecret = stored.webhookSecret || process.env.NKIOT_VTP_WEBHOOK_SECRET || '';
+    const webhookSecret = stored.webhookSecret
+        ? stored.webhookSecret.startsWith('enc:')
+            ? decrypt(stored.webhookSecret)
+            : stored.webhookSecret
+        : process.env.NKIOT_VTP_WEBHOOK_SECRET || '';
     return {
         baseUrl: stored.baseUrl || process.env.NKIOT_VTP_BASE_URL || '',
         username: stored.username || process.env.NKIOT_VTP_USERNAME || '',
@@ -84,23 +88,39 @@ function getConfig() {
 
 // Không trả password/token về client; chỉ trả trạng thái đã cấu hình hay chưa.
 function publicStatus() {
-    const c = getConfig();
+    const r = getResolvedConfig();
     return {
-        configured: Boolean(c.baseUrl && (c.password || c.token || c.username)),
-        baseUrl: c.baseUrl || process.env.NKIOT_VTP_BASE_URL || '',
-        username: c.username || process.env.NKIOT_VTP_USERNAME || ''
+        configured: Boolean(r.baseUrl && (r.token || (r.username && r.password))),
+        baseUrl: r.baseUrl,
+        username: r.username
     };
 }
 
 function saveConfig(input) {
-    const next = { ...getConfig() };
-    if (typeof input.baseUrl === 'string') next.baseUrl = input.baseUrl.trim().slice(0, 500);
-    if (typeof input.username === 'string') next.username = input.username.trim().slice(0, 200);
-    if (typeof input.password === 'string' && input.password)
+    const prev = getConfig();
+    const next = { ...prev };
+    let credsChanged = false;
+    if (typeof input.baseUrl === 'string') {
+        const cleanUrl = input.baseUrl.trim().slice(0, 500);
+        if (cleanUrl !== (prev.baseUrl || '')) credsChanged = true;
+        next.baseUrl = cleanUrl;
+    }
+    if (typeof input.username === 'string') {
+        const cleanUser = input.username.trim().slice(0, 200);
+        if (cleanUser !== (prev.username || '')) credsChanged = true;
+        next.username = cleanUser;
+    }
+    if (typeof input.password === 'string' && input.password) {
+        credsChanged = true;
         next.password = encrypt(input.password);
-    if (typeof input.token === 'string' && input.token) next.token = encrypt(input.token);
-    if (typeof input.webhookSecret === 'string' && input.webhookSecret)
-        next.webhookSecret = input.webhookSecret.trim().slice(0, 500);
+    }
+    if (typeof input.token === 'string' && input.token) {
+        next.token = encrypt(input.token);
+    } else if (credsChanged) {
+        delete next.token;
+    }
+    if (typeof input.webhookSecret === 'string' && input.webhookSecret.trim())
+        next.webhookSecret = encrypt(input.webhookSecret.trim().slice(0, 500));
     const d = db.getDb();
     d.prepare('INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)').run(
         CFG_META,

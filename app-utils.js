@@ -3,9 +3,12 @@ function formatVND(num) {
     return (num || 0).toLocaleString('vi-VN');
 }
 function parseVND(str) {
-    if (typeof str === 'number') return str;
-    if (/^-/.test(String(str).trim())) return -parseInt(String(str).replace(/[^0-9]/g, ''), 10);
-    return parseInt((str || '0').replace(/[^0-9]/g, ''), 10) || 0;
+    if (typeof str === 'number') return Number.isFinite(str) ? str : 0;
+    if (/^-/.test(String(str).trim())) {
+        const digits = parseInt(String(str).replace(/[^0-9]/g, ''), 10);
+        return Number.isNaN(digits) ? 0 : -digits;
+    }
+    return parseInt(String(str || '0').replace(/[^0-9]/g, ''), 10) || 0;
 }
 function readMoneyInVietnamese(n) {
     if (!n || isNaN(n) || n === 0) return 'Không đồng';

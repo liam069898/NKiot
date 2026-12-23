@@ -80,6 +80,11 @@ function enqueue(data, { minimumSequence = 0 } = {}) {
     const stored = Number(
         d.prepare("SELECT value FROM app_meta WHERE key='hub_sequence'").get()?.value || 0
     );
+    const lastSyncedDigest =
+        stored > 0
+            ? d.prepare("SELECT value FROM app_meta WHERE key='hub_last_synced_digest'").get()
+                  ?.value || ''
+            : '';
     const sequence = Math.max(stored, Number(minimumSequence) || 0) + 1;
     try {
         validateSnapshot({ items, sequence, digest });
@@ -93,6 +98,7 @@ function enqueue(data, { minimumSequence = 0 } = {}) {
     }
     d.prepare("DELETE FROM app_meta WHERE key='hub_catalog_error'").run();
     if (latest?.digest === digest) return false;
+    if (!latest && !minimumSequence && lastSyncedDigest === digest) return false;
     d.prepare('INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)').run(
         'hub_sequence',
         String(sequence)
@@ -111,6 +117,7 @@ function rebaseOutbox(currentSequence) {
     d.exec('BEGIN IMMEDIATE');
     try {
         d.prepare('DELETE FROM hub_outbox').run();
+        d.prepare("DELETE FROM app_meta WHERE key='hub_last_synced_digest'").run();
         const stored = Number(
             d.prepare("SELECT value FROM app_meta WHERE key='hub_sequence'").get()?.value || 0
         );
@@ -193,11 +200,23 @@ async function syncNow() {
                     ])
                 ])
                 .filter((url) => typeof url === 'string' && url.startsWith('/uploads/'));
-            await uploadMediaToHub(mediaPaths);
+            try {
+                await uploadMediaToHub(mediaPaths, { skipPermanentErrors: true });
+            } catch (error) {
+                const hasNewer = db
+                    .getDb()
+                    .prepare('SELECT 1 FROM hub_outbox WHERE sequence > ? LIMIT 1')
+                    .get(row.sequence);
+                if (!hasNewer) throw error;
+                console.warn('Bỏ qua lỗi đồng bộ media cho snapshot cũ:', error.message);
+            }
             db.getDb().prepare('DELETE FROM hub_outbox WHERE sequence<=?').run(row.sequence);
             db.getDb()
                 .prepare('INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)')
                 .run('hub_last_sync_at', result.syncedAt || new Date().toISOString());
+            db.getDb()
+                .prepare('INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)')
+                .run('hub_last_synced_digest', row.digest);
             sent++;
         }
         lastError = null;
@@ -256,7 +275,7 @@ function rewritePartnerMedia(items) {
         const match = /^\/v1\/media\/([a-f0-9]{32})$/.exec(url);
         return match ? `/hub-media/${match[1]}` : url.startsWith('/uploads/') ? '' : url;
     };
-    const rewriteList = (list) => (Array.isArray(list) ? list.map(toProxy) : []);
+    const rewriteList = (list) => (Array.isArray(list) ? list.map(toProxy).filter(Boolean) : []);
     return items.map((item) => {
         const imeiDetails = {};
         for (const [serial, detail] of Object.entries(item.imeiDetails || {})) {
@@ -279,12 +298,14 @@ function rewritePartnerMedia(items) {
 
 // Đẩy ảnh IMEI/sản phẩm lên Hub để đối tác xem được. Gọi khi shareProduct.
 // Trả về map { '/uploads/x.jpg': '/v1/media/<id>' } để lưu vào shared_products.
-async function uploadMediaToHub(paths) {
+async function uploadMediaToHub(paths, { skipPermanentErrors = false } = {}) {
     if (!enabled()) return {};
     const uploadsDir = process.env.NKIOT_UPLOADS_DIR || path.join(__dirname, 'public', 'uploads');
     const mapping = {};
     for (const originalPath of new Set(paths)) {
-        const match = /^\/uploads\/([A-Za-z0-9_.-]+)$/.exec(String(originalPath || ''));
+        const match = /^\/uploads\/([A-Za-z0-9_-][A-Za-z0-9_.-]*)$/.exec(
+            String(originalPath || '')
+        );
         if (!match) continue;
         const filePath = path.join(uploadsDir, match[1]);
         try {
@@ -296,9 +317,12 @@ async function uploadMediaToHub(paths) {
             try {
                 const stat = await handle.stat();
                 if (!stat.isFile() || stat.size > MAX_MEDIA_BYTES)
-                    throw new Error('Media không hợp lệ hoặc vượt 10MB.');
+                    throw Object.assign(new Error('Media không hợp lệ hoặc vượt 10MB.'), {
+                        permanent: true
+                    });
                 buffer = await handle.readFile();
-                if (buffer.length > MAX_MEDIA_BYTES) throw new Error('Media vượt 10MB.');
+                if (buffer.length > MAX_MEDIA_BYTES)
+                    throw Object.assign(new Error('Media vượt 10MB.'), { permanent: true });
             } finally {
                 await handle.close();
             }
@@ -308,6 +332,14 @@ async function uploadMediaToHub(paths) {
             });
             mapping[originalPath] = result.url;
         } catch (error) {
+            const isPermanent =
+                error.permanent ||
+                ['ENOENT', 'ELOOP', 'EISDIR', 'ENOTDIR'].includes(error.code) ||
+                [400, 413, 415, 422].includes(error.status);
+            if (skipPermanentErrors && isPermanent) {
+                console.warn(`Bỏ qua media không thể đồng bộ ${originalPath}: ${error.message}`);
+                continue;
+            }
             throw new Error(`Chưa đồng bộ media ${originalPath}: ${error.message}`);
         }
     }

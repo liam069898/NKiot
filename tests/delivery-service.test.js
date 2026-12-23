@@ -237,55 +237,54 @@ test('create_order task stops retrying after a carrier-side error and surfaces i
         vtp.createOrderNlp = original;
         vtp.availableServices = originalServices;
         delete process.env.NKIOT_VTP_BASE_URL;
+    }
+});
 
-        test('create_order picks a service that applies to the route instead of the stored one', async () => {
-            // Đơn lưu dịch vụ VCN (không áp dụng tuyến); hãng chỉ có LCOD/NCOD/VHT.
-            const id = seedDelivery('confirmed');
-            db.getDb().prepare("UPDATE delivery_orders SET service='VCN' WHERE id=?").run(id);
-            db.getDb()
-                .prepare(
-                    `INSERT INTO delivery_tasks (id, deliveryId, action, payload, attempt, nextAttemptAt, status, lastError, createdAt, updatedAt)
+test('create_order picks a service that applies to the route instead of the stored one', async () => {
+    // Đơn lưu dịch vụ VCN (không áp dụng tuyến); hãng chỉ có LCOD/NCOD/VHT.
+    const id = seedDelivery('confirmed');
+    db.getDb().prepare("UPDATE delivery_orders SET service='VCN' WHERE id=?").run(id);
+    db.getDb()
+        .prepare(
+            `INSERT INTO delivery_tasks (id, deliveryId, action, payload, attempt, nextAttemptAt, status, lastError, createdAt, updatedAt)
              VALUES (?,?,?,?,?,?,?,?,?,?)`
-                )
-                .run(
-                    `T-${id}`,
-                    id,
-                    'create_order',
-                    '{}',
-                    0,
-                    Date.now() - 1000,
-                    'pending',
-                    '',
-                    new Date().toISOString(),
-                    new Date().toISOString()
-                );
-            const originalServices = vtp.availableServices;
-            const originalCreate = vtp.createOrderNlp;
-            vtp.availableServices = async () => [
-                { code: 'NCOD', name: 'Nhanh', price: 43120, time: '36 giờ' },
-                { code: 'LCOD', name: 'Tiết kiệm', price: 34720, time: '72 giờ' }
-            ];
-            let sentService = '';
-            vtp.createOrderNlp = async (payload) => {
-                sentService = payload.ORDER_SERVICE;
-                return { data: { ORDER_NUMBER: 'VP-OK-1' } };
-            };
-            process.env.NKIOT_VTP_BASE_URL = 'https://partnerdev.viettelpost.vn';
-            try {
-                await delivery.processPendingTasks();
-                assert.equal(sentService, 'LCOD', 'phải gửi dịch vụ hợp lệ rẻ nhất');
-                assert.equal(
-                    db.getDb().prepare('SELECT service FROM delivery_orders WHERE id=?').get(id)
-                        .service,
-                    'LCOD',
-                    'dịch vụ đã chọn được lưu lại để UI hiển thị đúng'
-                );
-            } finally {
-                vtp.availableServices = originalServices;
-                vtp.createOrderNlp = originalCreate;
-                delete process.env.NKIOT_VTP_BASE_URL;
-            }
-        });
+        )
+        .run(
+            `T-${id}`,
+            id,
+            'create_order',
+            '{}',
+            0,
+            Date.now() - 1000,
+            'pending',
+            '',
+            new Date().toISOString(),
+            new Date().toISOString()
+        );
+    const originalServices = vtp.availableServices;
+    const originalCreate = vtp.createOrderNlp;
+    vtp.availableServices = async () => [
+        { code: 'NCOD', name: 'Nhanh', price: 43120, time: '36 giờ' },
+        { code: 'LCOD', name: 'Tiết kiệm', price: 34720, time: '72 giờ' }
+    ];
+    let sentService = '';
+    vtp.createOrderNlp = async (payload) => {
+        sentService = payload.ORDER_SERVICE;
+        return { data: { ORDER_NUMBER: 'VP-OK-1' } };
+    };
+    process.env.NKIOT_VTP_BASE_URL = 'https://partnerdev.viettelpost.vn';
+    try {
+        await delivery.processPendingTasks();
+        assert.equal(sentService, 'LCOD', 'phải gửi dịch vụ hợp lệ rẻ nhất');
+        assert.equal(
+            db.getDb().prepare('SELECT service FROM delivery_orders WHERE id=?').get(id).service,
+            'LCOD',
+            'dịch vụ đã chọn được lưu lại để UI hiển thị đúng'
+        );
+    } finally {
+        vtp.availableServices = originalServices;
+        vtp.createOrderNlp = originalCreate;
+        delete process.env.NKIOT_VTP_BASE_URL;
     }
 });
 
@@ -383,295 +382,287 @@ test('labelUrl builds the official DigitalizePrint link and reuses the cached pr
         vtp.printingCode = original;
         delete process.env.NKIOT_VTP_BASE_URL;
     }
+});
 
-    test('webhook records the COD amount the carrier collected and flags a mismatch', () => {
-        const id = seedDelivery('handed_over', 'VP-COD-1');
-        db.getDb()
-            .prepare(
-                `INSERT INTO delivery_cod_records (id, deliveryId, codRequested, codCollected, carrierFee, settlementAmount, status, settledAt, note, createdAt, updatedAt)
+test('webhook records the COD amount the carrier collected and flags a mismatch', () => {
+    const id = seedDelivery('handed_over', 'VP-COD-1');
+    db.getDb()
+        .prepare(
+            `INSERT INTO delivery_cod_records (id, deliveryId, codRequested, codCollected, carrierFee, settlementAmount, status, settledAt, note, createdAt, updatedAt)
              VALUES (?,?,?,?,?,?,?,?,?,?,?)`
-            )
-            .run(
-                `COD-${id}`,
-                id,
-                100000,
-                0,
-                0,
-                0,
-                'unpaid',
-                null,
-                '',
-                new Date().toISOString(),
-                new Date().toISOString()
-            );
+        )
+        .run(
+            `COD-${id}`,
+            id,
+            100000,
+            0,
+            0,
+            0,
+            'unpaid',
+            null,
+            '',
+            new Date().toISOString(),
+            new Date().toISOString()
+        );
 
-        delivery.handleWebhook({
-            DATA: {
-                ORDER_NUMBER: 'VP-COD-1',
-                ORDER_STATUS: 501,
-                ORDER_STATUSDATE: '13/11/2026 10:00:00',
-                MONEY_COLLECTION: 100000
-            }
-        });
-        let rec = db
-            .getDb()
-            .prepare('SELECT status, codCollected FROM delivery_cod_records WHERE deliveryId=?')
-            .get(id);
-        assert.equal(rec.status, 'carrier_collected');
-        assert.equal(rec.codCollected, 100000);
-
-        // Hãng báo thu thiếu -> disputed, giữ số thực thu để đối soát
-        delivery.handleWebhook({
-            DATA: {
-                ORDER_NUMBER: 'VP-COD-1',
-                ORDER_STATUS: 501,
-                ORDER_STATUSDATE: '13/11/2026 11:00:00',
-                MONEY_COLLECTION: 90000
-            }
-        });
-        rec = db
-            .getDb()
-            .prepare(
-                'SELECT status, codCollected, note FROM delivery_cod_records WHERE deliveryId=?'
-            )
-            .get(id);
-        assert.equal(rec.status, 'disputed');
-        assert.equal(rec.codCollected, 90000);
-        assert.match(rec.note, /thiếu 10000/);
-    });
-
-    test('webhook stores route details and delivery photos, and maps failure reasons', () => {
-        const id = seedDelivery('handed_over', 'VP-HIS-1');
-        delivery.handleWebhook({
-            DATA: {
-                ORDER_NUMBER: 'VP-HIS-1',
-                ORDER_STATUS: 506,
-                ORDER_STATUSDATE: '13/11/2026 12:00:00',
-                REASON_CODE: 36,
-                NOTE: 'Gọi 2 lần',
-                LOCATION_CURRENTLY: 'HNI, Bưu cục Gia Lâm',
-                EMPLOYEE_NAME: 'Nguyễn A',
-                EMPLOYEE_PHONE: '0912345678',
-                EXPECTED_DELIVERY: '24 giờ',
-                POD: { IMAGES: ['https://img.example/1.jpg'] }
-            }
-        });
-        const h = db
-            .getDb()
-            .prepare(
-                'SELECT location, employeeName, employeePhone, expectedDelivery, podImages, reasonCode, note FROM delivery_status_history WHERE deliveryId=? ORDER BY rowid DESC LIMIT 1'
-            )
-            .get(id);
-        assert.equal(h.location, 'HNI, Bưu cục Gia Lâm');
-        assert.equal(h.employeeName, 'Nguyễn A');
-        assert.equal(h.employeePhone, '0912345678');
-        assert.equal(h.expectedDelivery, '24 giờ');
-        assert.match(h.podImages, /img\.example\/1\.jpg/);
-        assert.equal(h.reasonCode, '36');
-        assert.match(h.note, /Không liên lạc được khách hàng nhận/);
-        assert.match(h.note, /Gọi 2 lần/);
-
-        assert.match(delivery.failureReasonText(36), /Không liên lạc được/);
-        assert.equal(delivery.failureReasonText(999), '');
-        assert.equal(delivery.failureReasonText(null), '');
-    });
-
-    test('edit_order task sends the edit to Viettel Post and updates the order', async () => {
-        const id = seedDelivery('submitted', 'VP-EDIT-1');
-        const patch = { receiverPhone: '0999888777', codRequested: 100000 };
-        assert.equal(delivery.enqueueOrderEdit(id, { codRequested: 555000 }).reason, 'cod_locked');
-        assert.equal(delivery.enqueueOrderEdit(id, patch).ok, true);
-        // Đã có thao tác đang chờ nên không xếp thêm
-        assert.equal(delivery.enqueueOrderEdit(id, { note: 'x' }).reason, 'action_pending');
-
-        const calls = [];
-        const original = vtp.editOrder;
-        vtp.editOrder = async (payload) => {
-            calls.push(payload);
-            return { status: 200, error: false };
-        };
-        process.env.NKIOT_VTP_BASE_URL = 'https://partnerdev.viettelpost.vn';
-        try {
-            await delivery.processPendingTasks();
-            assert.equal(calls.length, 1);
-            assert.equal(calls[0].ORDER_NUMBER, 'VP-EDIT-1');
-            const row = db
-                .getDb()
-                .prepare('SELECT receiverPhone, codRequested FROM delivery_orders WHERE id=?')
-                .get(id);
-            assert.equal(row.receiverPhone, '0999888777');
-            assert.equal(row.codRequested, 100000);
-            assert.equal(calls[0].MONEY_COLLECTION, 100000);
-        } finally {
-            vtp.editOrder = original;
-            delete process.env.NKIOT_VTP_BASE_URL;
-        }
-
-        // Đơn đã giao/hoàn thì không sửa qua VTP được
-        const done = seedDelivery('delivered', 'VP-EDIT-2');
-        assert.equal(delivery.enqueueOrderEdit(done, { note: 'x' }).reason, 'not_editable');
-    });
-
-    test('quoteService normalizes the carrier price response', async () => {
-        const original = vtp.getPriceNlp;
-        vtp.getPriceNlp = async () => ({
-            data: { MONEY_TOTAL: 45000, MONEY_TOTAL_FEE: 40909, MONEY_VAT: 4091, KPI_HT: 24 }
-        });
-        try {
-            const q = await delivery.quoteService({
-                senderAddress: 'A',
-                receiverAddress: 'B',
-                weightGram: 200,
-                service: 'VCN'
-            });
-            assert.equal(q.price, 45000);
-            assert.equal(q.fee, 40909);
-            assert.equal(q.vat, 4091);
-            assert.equal(q.etaHours, 24);
-        } finally {
-            vtp.getPriceNlp = original;
+    delivery.handleWebhook({
+        DATA: {
+            ORDER_NUMBER: 'VP-COD-1',
+            ORDER_STATUS: 501,
+            ORDER_STATUSDATE: '13/11/2026 10:00:00',
+            MONEY_COLLECTION: 100000
         }
     });
+    let rec = db
+        .getDb()
+        .prepare('SELECT status, codCollected FROM delivery_cod_records WHERE deliveryId=?')
+        .get(id);
+    assert.equal(rec.status, 'carrier_collected');
+    assert.equal(rec.codCollected, 100000);
 
-    test('batchLabelUrl prints several orders with one print code', async () => {
-        const a = seedDelivery('submitted', 'VP-B1');
-        const b = seedDelivery('submitted', 'VP-B2');
-        seedDelivery('confirmed', ''); // chưa có mã -> bỏ qua
-        const original = vtp.printingCode;
-        let captured = null;
-        vtp.printingCode = async (codes, expiry) => {
-            captured = { codes, expiry };
-            return { message: 'BATCHCODE' };
-        };
-        process.env.NKIOT_VTP_BASE_URL = 'https://partnerdev.viettelpost.vn';
-        try {
-            const out = await delivery.batchLabelUrl([a, b, 'NOPE'], { size: 'A6' });
-            assert.equal(out.count, 2);
-            assert.deepEqual(captured.codes.slice().sort(), ['VP-B1', 'VP-B2']);
-            assert.match(out.url, /bill=BATCHCODE/);
-            assert.match(out.url, /type=2/);
-        } finally {
-            vtp.printingCode = original;
-            delete process.env.NKIOT_VTP_BASE_URL;
+    // Hãng báo thu thiếu -> disputed, giữ số thực thu để đối soát
+    delivery.handleWebhook({
+        DATA: {
+            ORDER_NUMBER: 'VP-COD-1',
+            ORDER_STATUS: 501,
+            ORDER_STATUSDATE: '13/11/2026 11:00:00',
+            MONEY_COLLECTION: 90000
         }
     });
+    rec = db
+        .getDb()
+        .prepare('SELECT status, codCollected, note FROM delivery_cod_records WHERE deliveryId=?')
+        .get(id);
+    assert.equal(rec.status, 'disputed');
+    assert.equal(rec.codCollected, 90000);
+    assert.match(rec.note, /thiếu 10000/);
+});
 
-    test('recoverStaleTasks returns abandoned running tasks to the queue', async () => {
-        const id = seedDelivery('confirmed');
-        const oldIso = new Date(Date.now() - 10 * 60 * 1000).toISOString();
-        db.getDb()
-            .prepare(
-                `INSERT INTO delivery_tasks (id, deliveryId, action, payload, attempt, nextAttemptAt, status, lastError, createdAt, updatedAt)
-             VALUES (?,?,?,?,?,?,?,?,?,?)`
-            )
-            .run(`T-${id}`, id, 'create_order', '{}', 0, null, 'running', '', oldIso, oldIso);
+test('webhook stores route details and delivery photos, and maps failure reasons', () => {
+    const id = seedDelivery('handed_over', 'VP-HIS-1');
+    delivery.handleWebhook({
+        DATA: {
+            ORDER_NUMBER: 'VP-HIS-1',
+            ORDER_STATUS: 506,
+            ORDER_STATUSDATE: '13/11/2026 12:00:00',
+            REASON_CODE: 36,
+            NOTE: 'Gọi 2 lần',
+            LOCATION_CURRENTLY: 'HNI, Bưu cục Gia Lâm',
+            EMPLOYEE_NAME: 'Nguyễn A',
+            EMPLOYEE_PHONE: '0912345678',
+            EXPECTED_DELIVERY: '24 giờ',
+            POD: { IMAGES: ['https://img.example/1.jpg'] }
+        }
+    });
+    const h = db
+        .getDb()
+        .prepare(
+            'SELECT location, employeeName, employeePhone, expectedDelivery, podImages, reasonCode, note FROM delivery_status_history WHERE deliveryId=? ORDER BY rowid DESC LIMIT 1'
+        )
+        .get(id);
+    assert.equal(h.location, 'HNI, Bưu cục Gia Lâm');
+    assert.equal(h.employeeName, 'Nguyễn A');
+    assert.equal(h.employeePhone, '0912345678');
+    assert.equal(h.expectedDelivery, '24 giờ');
+    assert.match(h.podImages, /img\.example\/1\.jpg/);
+    assert.equal(h.reasonCode, '36');
+    assert.match(h.note, /Không liên lạc được khách hàng nhận/);
+    assert.match(h.note, /Gọi 2 lần/);
 
-        const info = delivery.recoverStaleTasks();
-        assert.ok(info.changes >= 1);
+    assert.match(delivery.failureReasonText(36), /Không liên lạc được/);
+    assert.equal(delivery.failureReasonText(999), '');
+    assert.equal(delivery.failureReasonText(null), '');
+});
+
+test('edit_order task sends the edit to Viettel Post and updates the order', async () => {
+    const id = seedDelivery('submitted', 'VP-EDIT-1');
+    const patch = { receiverPhone: '0999888777', codRequested: 100000 };
+    assert.equal(delivery.enqueueOrderEdit(id, { codRequested: 555000 }).reason, 'cod_locked');
+    assert.equal(delivery.enqueueOrderEdit(id, patch).ok, true);
+    // Đã có thao tác đang chờ nên không xếp thêm
+    assert.equal(delivery.enqueueOrderEdit(id, { note: 'x' }).reason, 'action_pending');
+
+    const calls = [];
+    const original = vtp.editOrder;
+    vtp.editOrder = async (payload) => {
+        calls.push(payload);
+        return { status: 200, error: false };
+    };
+    process.env.NKIOT_VTP_BASE_URL = 'https://partnerdev.viettelpost.vn';
+    try {
+        await delivery.processPendingTasks();
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].ORDER_NUMBER, 'VP-EDIT-1');
         const row = db
             .getDb()
-            .prepare('SELECT status, nextAttemptAt FROM delivery_tasks WHERE id=?')
-            .get(`T-${id}`);
-        assert.equal(row.status, 'unknown');
-        assert.ok(Number(row.nextAttemptAt) <= Date.now());
-    });
-
-    test('shipping edits cannot change the amount owed, even by setting COD to zero', () => {
-        const id = seedDelivery('submitted', 'VP-EDIT-COD');
-        db.getDb().prepare('UPDATE delivery_orders SET codRequested=200000 WHERE id=?').run(id);
-        db.getDb()
-            .prepare(
-                `INSERT INTO delivery_cod_records (id, deliveryId, codRequested, codCollected, carrierFee, settlementAmount, status, settledAt, note, createdAt, updatedAt)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?)`
-            )
-            .run(
-                `COD-${id}`,
-                id,
-                200000,
-                0,
-                0,
-                0,
-                'unpaid',
-                null,
-                '',
-                new Date().toISOString(),
-                new Date().toISOString()
-            );
-
-        const patch = { codRequested: 0 };
-        assert.equal(delivery.enqueueOrderEdit(id, patch).reason, 'cod_locked');
-        assert.equal(
-            db
-                .getDb()
-                .prepare('SELECT count(*) AS n FROM delivery_tasks WHERE deliveryId=?')
-                .get(id).n,
-            0
-        );
-        const rec = db
-            .getDb()
-            .prepare('SELECT codRequested, status FROM delivery_cod_records WHERE deliveryId=?')
+            .prepare('SELECT receiverPhone, codRequested FROM delivery_orders WHERE id=?')
             .get(id);
-        assert.equal(rec.codRequested, 200000);
-        assert.equal(rec.status, 'unpaid');
+        assert.equal(row.receiverPhone, '0999888777');
+        assert.equal(row.codRequested, 100000);
+        assert.equal(calls[0].MONEY_COLLECTION, 100000);
+    } finally {
+        vtp.editOrder = original;
+        delete process.env.NKIOT_VTP_BASE_URL;
+    }
+
+    // Đơn đã giao/hoàn thì không sửa qua VTP được
+    const done = seedDelivery('delivered', 'VP-EDIT-2');
+    assert.equal(delivery.enqueueOrderEdit(done, { note: 'x' }).reason, 'not_editable');
+});
+
+test('quoteService normalizes the carrier price response', async () => {
+    const original = vtp.getPriceNlp;
+    vtp.getPriceNlp = async () => ({
+        data: { MONEY_TOTAL: 45000, MONEY_TOTAL_FEE: 40909, MONEY_VAT: 4091, KPI_HT: 24 }
     });
+    try {
+        const q = await delivery.quoteService({
+            senderAddress: 'A',
+            receiverAddress: 'B',
+            weightGram: 200,
+            service: 'VCN'
+        });
+        assert.equal(q.price, 45000);
+        assert.equal(q.fee, 40909);
+        assert.equal(q.vat, 4091);
+        assert.equal(q.etaHours, 24);
+    } finally {
+        vtp.getPriceNlp = original;
+    }
+});
 
-    test('carrier fee is stored from createOrder response and refreshed by webhook', async () => {
-        const id = seedDelivery('confirmed');
-        db.getDb()
-            .prepare(
-                `INSERT INTO delivery_tasks (id, deliveryId, action, payload, attempt, nextAttemptAt, status, lastError, createdAt, updatedAt)
+test('batchLabelUrl prints several orders with one print code', async () => {
+    const a = seedDelivery('submitted', 'VP-B1');
+    const b = seedDelivery('submitted', 'VP-B2');
+    seedDelivery('confirmed', ''); // chưa có mã -> bỏ qua
+    const original = vtp.printingCode;
+    let captured = null;
+    vtp.printingCode = async (codes, expiry) => {
+        captured = { codes, expiry };
+        return { message: 'BATCHCODE' };
+    };
+    process.env.NKIOT_VTP_BASE_URL = 'https://partnerdev.viettelpost.vn';
+    try {
+        const out = await delivery.batchLabelUrl([a, b, 'NOPE'], { size: 'A6' });
+        assert.equal(out.count, 2);
+        assert.deepEqual(captured.codes.slice().sort(), ['VP-B1', 'VP-B2']);
+        assert.match(out.url, /bill=BATCHCODE/);
+        assert.match(out.url, /type=2/);
+    } finally {
+        vtp.printingCode = original;
+        delete process.env.NKIOT_VTP_BASE_URL;
+    }
+});
+
+test('recoverStaleTasks returns abandoned running tasks to the queue', async () => {
+    const id = seedDelivery('confirmed');
+    const oldIso = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    db.getDb()
+        .prepare(
+            `INSERT INTO delivery_tasks (id, deliveryId, action, payload, attempt, nextAttemptAt, status, lastError, createdAt, updatedAt)
              VALUES (?,?,?,?,?,?,?,?,?,?)`
-            )
-            .run(
-                `T-${id}`,
-                id,
-                'create_order',
-                '{}',
-                0,
-                Date.now() - 1000,
-                'pending',
-                '',
-                new Date().toISOString(),
-                new Date().toISOString()
-            );
-        const originalAvailable = vtp.availableServices;
-        const originalCreate = vtp.createOrderNlp;
-        vtp.availableServices = async () => [
-            { code: 'LCOD', name: 'Tiết kiệm', price: 30000, time: '72 giờ' }
-        ];
-        vtp.createOrderNlp = async () => ({
-            data: { ORDER_NUMBER: 'VP-FEE-1', MONEY_TOTAL: 34720, MONEY_TOTAL_FEE: 31564 }
-        });
-        process.env.NKIOT_VTP_BASE_URL = 'https://partnerdev.viettelpost.com';
-        let fee = 0;
-        try {
-            await delivery.processPendingTasks();
-            fee = db
-                .getDb()
-                .prepare('SELECT carrierFee FROM delivery_orders WHERE id=?')
-                .get(id).carrierFee;
-            assert.equal(fee, 34720, 'lưu cước từ phản hồi tạo đơn');
-        } finally {
-            vtp.availableServices = originalAvailable;
-            vtp.createOrderNlp = originalCreate;
-            delete process.env.NKIOT_VTP_BASE_URL;
-        }
+        )
+        .run(`T-${id}`, id, 'create_order', '{}', 0, null, 'running', '', oldIso, oldIso);
 
-        // Webhook báo cước thực tế khác -> cập nhật lại
-        delivery.handleWebhook({
-            DATA: {
-                ORDER_NUMBER: 'VP-FEE-1',
-                ORDER_STATUS: 200,
-                ORDER_STATUSDATE: '13/11/2026 09:00:00',
-                MONEY_TOTALFEE: 39999
-            }
-        });
-        const after = db
+    const info = delivery.recoverStaleTasks();
+    assert.ok(info.changes >= 1);
+    const row = db
+        .getDb()
+        .prepare('SELECT status, nextAttemptAt FROM delivery_tasks WHERE id=?')
+        .get(`T-${id}`);
+    assert.equal(row.status, 'unknown');
+    assert.ok(Number(row.nextAttemptAt) <= Date.now());
+});
+
+test('shipping edits cannot change the amount owed, even by setting COD to zero', () => {
+    const id = seedDelivery('submitted', 'VP-EDIT-COD');
+    db.getDb().prepare('UPDATE delivery_orders SET codRequested=200000 WHERE id=?').run(id);
+    db.getDb()
+        .prepare(
+            `INSERT INTO delivery_cod_records (id, deliveryId, codRequested, codCollected, carrierFee, settlementAmount, status, settledAt, note, createdAt, updatedAt)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?)`
+        )
+        .run(
+            `COD-${id}`,
+            id,
+            200000,
+            0,
+            0,
+            0,
+            'unpaid',
+            null,
+            '',
+            new Date().toISOString(),
+            new Date().toISOString()
+        );
+
+    const patch = { codRequested: 0 };
+    assert.equal(delivery.enqueueOrderEdit(id, patch).reason, 'cod_locked');
+    assert.equal(
+        db.getDb().prepare('SELECT count(*) AS n FROM delivery_tasks WHERE deliveryId=?').get(id).n,
+        0
+    );
+    const rec = db
+        .getDb()
+        .prepare('SELECT codRequested, status FROM delivery_cod_records WHERE deliveryId=?')
+        .get(id);
+    assert.equal(rec.codRequested, 200000);
+    assert.equal(rec.status, 'unpaid');
+});
+
+test('carrier fee is stored from createOrder response and refreshed by webhook', async () => {
+    const id = seedDelivery('confirmed');
+    db.getDb()
+        .prepare(
+            `INSERT INTO delivery_tasks (id, deliveryId, action, payload, attempt, nextAttemptAt, status, lastError, createdAt, updatedAt)
+             VALUES (?,?,?,?,?,?,?,?,?,?)`
+        )
+        .run(
+            `T-${id}`,
+            id,
+            'create_order',
+            '{}',
+            0,
+            Date.now() - 1000,
+            'pending',
+            '',
+            new Date().toISOString(),
+            new Date().toISOString()
+        );
+    const originalAvailable = vtp.availableServices;
+    const originalCreate = vtp.createOrderNlp;
+    vtp.availableServices = async () => [
+        { code: 'LCOD', name: 'Tiết kiệm', price: 30000, time: '72 giờ' }
+    ];
+    vtp.createOrderNlp = async () => ({
+        data: { ORDER_NUMBER: 'VP-FEE-1', MONEY_TOTAL: 34720, MONEY_TOTAL_FEE: 31564 }
+    });
+    process.env.NKIOT_VTP_BASE_URL = 'https://partnerdev.viettelpost.com';
+    let fee = 0;
+    try {
+        await delivery.processPendingTasks();
+        fee = db
             .getDb()
             .prepare('SELECT carrierFee FROM delivery_orders WHERE id=?')
-            .get(id);
-        assert.equal(after.carrierFee, 39999, 'cước thực tế từ webhook được đồng bộ');
+            .get(id).carrierFee;
+        assert.equal(fee, 34720, 'lưu cước từ phản hồi tạo đơn');
+    } finally {
+        vtp.availableServices = originalAvailable;
+        vtp.createOrderNlp = originalCreate;
+        delete process.env.NKIOT_VTP_BASE_URL;
+    }
+
+    // Webhook báo cước thực tế khác -> cập nhật lại
+    delivery.handleWebhook({
+        DATA: {
+            ORDER_NUMBER: 'VP-FEE-1',
+            ORDER_STATUS: 200,
+            ORDER_STATUSDATE: '13/11/2026 09:00:00',
+            MONEY_TOTALFEE: 39999
+        }
     });
+    const after = db.getDb().prepare('SELECT carrierFee FROM delivery_orders WHERE id=?').get(id);
+    assert.equal(after.carrierFee, 39999, 'cước thực tế từ webhook được đồng bộ');
 });
 
 test('webhook marks a manually entered shipment as verified', () => {

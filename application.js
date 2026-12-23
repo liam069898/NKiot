@@ -11,10 +11,21 @@ const {
     syncSharedAvailability
 } = require('./domain');
 const hub = require('./hub-client');
+const { RETAIL_CUSTOMER_CODE } = require('./constants');
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // Idempotency records must outlive any realistic offline/pending reconciliation window.
 const PROCESSED_REQUEST_RETENTION_MS = 30 * 86400000;
-const BRANCH_SCOPED = new Set(['products', 'invoices', 'imports', 'stocktakes', 'delivery_orders']);
+const BRANCH_SCOPED = new Set([
+    'products',
+    'invoices',
+    'imports',
+    'stocktakes',
+    'delivery_orders',
+    'cashbook',
+    'returns',
+    'import_returns',
+    'exchanges'
+]);
 const readable = {
     products: [
         'pos',
@@ -387,34 +398,45 @@ function validateRecord(table, row, data, old, user) {
         );
         if (row.imeis.some((i) => otherSerials.has(i))) fail('IMEI đã có tại kho khác.');
     }
-    if (table === 'branches' && old && row.name !== old.name) {
+    if (table === 'branches') {
         if (typeof row.name !== 'string' || !row.name.trim() || row.name.length > 500)
             fail('Tên chi nhánh không hợp lệ.');
+        const trimmedName = row.name.trim();
         if (
             data.branches.some(
-                (b) => b.id !== row.id && b.name.toLowerCase() === row.name.trim().toLowerCase()
+                (b) => b.id !== row.id && b.name.trim().toLowerCase() === trimmedName.toLowerCase()
             )
         )
             fail('Tên chi nhánh đã tồn tại.');
-        if (branchHasHistory(data, old.name))
-            fail('Không thể đổi tên chi nhánh đã phát sinh chứng từ hoặc có tồn kho.');
+        row.name = trimmedName;
+        if (old && trimmedName !== old.name) {
+            if (branchHasHistory(data, old.name))
+                fail('Không thể đổi tên chi nhánh đã phát sinh chứng từ hoặc có tồn kho.');
 
-        const oldName = old.name;
-        const newName = row.name.trim();
-        for (const p of data.products) {
-            if (p.branch === oldName) {
-                p.branch = newName;
-                if (p.id === `${p.code}_${oldName}`) p.id = `${p.code}_${newName}`;
+            const oldName = old.name;
+            const newName = trimmedName;
+            for (const p of data.products) {
+                if (p.branch === oldName) {
+                    p.branch = newName;
+                    if (p.id === `${p.code}_${oldName}`) p.id = `${p.code}_${newName}`;
+                }
             }
-        }
-        for (const u of data.users) {
-            if (u.branch === oldName) u.branch = newName;
-            if (Array.isArray(u.branches)) {
-                u.branches = u.branches.map((b) => (b === oldName ? newName : b));
+            for (const sp of data.shared_products || []) {
+                if (sp.ownerBranch === oldName) {
+                    sp.ownerBranch = newName;
+                    if (sp.sourceProductId === `${sp.code}_${oldName}`)
+                        sp.sourceProductId = `${sp.code}_${newName}`;
+                }
             }
-        }
-        if (data.settings && data.settings.branch === oldName) {
-            data.settings.branch = newName;
+            for (const u of data.users) {
+                if (u.branch === oldName) u.branch = newName;
+                if (Array.isArray(u.branches)) {
+                    u.branches = u.branches.map((b) => (b === oldName ? newName : b));
+                }
+            }
+            if (data.settings && data.settings.branch === oldName) {
+                data.settings.branch = newName;
+            }
         }
     }
     if (table === 'users') {
@@ -640,8 +662,12 @@ function applyEdit(data, user, incoming, partial = false) {
             if (table === 'branches') fail('Không thể xóa chi nhánh qua danh mục.');
             if (
                 table === 'customers' &&
-                (old.debt ||
-                    data.invoices.some((i) => i.customerId === old.id || i.phone === old.phone))
+                (old.code === RETAIL_CUSTOMER_CODE ||
+                    old.debt ||
+                    data.invoices.some(
+                        (i) =>
+                            i.customerId === old.id || (Boolean(old.phone) && i.phone === old.phone)
+                    ))
             )
                 fail('Khách hàng còn công nợ/lịch sử không thể xóa.');
             if (
@@ -694,13 +720,15 @@ function applyEdit(data, user, incoming, partial = false) {
         for (const r of data[table]) {
             const key =
                 table === 'products'
-                    ? `${r.branch}:${r.code}`
+                    ? `${branchOf(r)}:${r.code}`
                     : table === 'users'
                       ? r.username
                       : table === 'categories'
                         ? r.id
                         : table === 'branches'
-                          ? r.name
+                          ? String(r.name || '')
+                                .trim()
+                                .toLowerCase()
                           : r.code;
             if (keys.has(key)) fail('Mã/tên bị trùng.');
             keys.add(key);

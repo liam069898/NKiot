@@ -124,15 +124,20 @@ function redeemInviteToken(tenant, tokenInput) {
     if (record.status === 'revoked') fail('Mã token này đã bị người tạo thu hồi.', 410);
     if (record.status !== 'active') fail('Mã token không còn khả dụng.', 400);
 
-    const owner = d.prepare(`SELECT id, name FROM tenants WHERE id = ?`).get(record.ownerTenantId);
-    if (!owner) fail('Nhà bán hàng phát hành token không tồn tại.', 404);
+    const owner = d
+        .prepare(`SELECT id, name FROM tenants WHERE id = ? AND status = 'active'`)
+        .get(record.ownerTenantId);
+    if (!owner) fail('Nhà bán hàng phát hành token không tồn tại hoặc đang bị tạm ngưng.', 404);
 
     const now = new Date().toISOString();
     d.exec('BEGIN IMMEDIATE');
     try {
-        d.prepare(
-            `UPDATE partner_invite_tokens SET status = 'consumed', consumedByTenantId = ?, consumedAt = ? WHERE token = ? AND status = 'active'`
-        ).run(tenant.id, now, token);
+        const updated = d
+            .prepare(
+                `UPDATE partner_invite_tokens SET status = 'consumed', consumedByTenantId = ?, consumedAt = ? WHERE token = ? AND status = 'active'`
+            )
+            .run(tenant.id, now, token);
+        if (updated.changes !== 1) fail('Mã token không còn khả dụng hoặc đã được sử dụng.', 409);
         linkPartners(record.ownerTenantId, tenant.id, 'active', true);
         d.exec('COMMIT');
     } catch (error) {
@@ -151,7 +156,7 @@ function listTenantPartners(tenant) {
             `SELECT p.partnerTenantId AS id, t.name, p.status, p.createdAt
              FROM tenant_partners p
              JOIN tenants t ON t.id = p.partnerTenantId
-             WHERE p.tenantId = ? AND p.status = 'active'
+             WHERE p.tenantId = ? AND p.status = 'active' AND t.status = 'active'
              ORDER BY t.name`
         )
         .all(tenant.id);
@@ -436,8 +441,12 @@ async function readBody(req, limit = MAX_BODY) {
         chunks.push(chunk);
     }
     try {
-        return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    } catch {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+            fail('Nội dung JSON phải là đối tượng.');
+        return parsed;
+    } catch (error) {
+        if (error.status) throw error;
         fail('JSON không hợp lệ.');
     }
 }
@@ -474,17 +483,28 @@ async function handler(req, res) {
             hubDb.getDb().prepare('SELECT 1 AS ok').get();
             return send(res, 200, { success: true });
         }
-        const throttle = failedAuth.get(ip);
+        // Dọn entry hết hạn định kỳ và gắn khóa theo (ip, tenantId) để 1 tenant lỗi trên loopback không khóa các tenant khác.
+        if (failedAuth.size > 500) {
+            for (const [k, v] of failedAuth.entries()) if (v.until <= now) failedAuth.delete(k);
+        }
+        const authHeader = String(req.headers.authorization || '');
+        const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+        const dotIdx = bearer.indexOf('.');
+        const claimedTenant =
+            dotIdx > 0 && dotIdx <= 64 ? bearer.slice(0, dotIdx).toLowerCase() : '_anonymous';
+        const throttleKey = `${ip}|${claimedTenant}`;
+        const throttle = failedAuth.get(throttleKey);
         if (throttle && throttle.until > now && throttle.count >= 20)
             fail('Thử sai quá nhiều lần.', 429);
         let tenant;
         try {
             tenant = authenticate(req);
+            if (throttle) failedAuth.delete(throttleKey);
         } catch (error) {
             const next =
                 throttle && throttle.until > now ? throttle : { count: 0, until: now + 15 * 60000 };
             next.count++;
-            failedAuth.set(ip, next);
+            failedAuth.set(throttleKey, next);
             throw error;
         }
         if (url.pathname === '/v1/catalog/sync' && req.method === 'POST')

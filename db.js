@@ -1449,6 +1449,18 @@ function writeTable(d, table, rows, fullRewrite) {
     for (let i = first; i <= last; i++) if (!oldIndex.has(newIds[i])) return rewrite();
 
     const keep = new Set(newIds.slice(first, last + 1));
+    if (table === 'users') {
+        const usernameCol = columns.indexOf('username');
+        if (usernameCol >= 0) {
+            const oldUsernames = new Map(
+                existing.filter((r) => keep.has(r.id)).map((r) => [r.username, r.id])
+            );
+            for (let i = first; i <= last; i++) {
+                const owner = oldUsernames.get(params[i][usernameCol]);
+                if (owner && owner !== params[i][0]) return rewrite();
+            }
+        }
+    }
     const remove = d.prepare(`DELETE FROM ${table} WHERE rowid=?`);
     for (const row of existing) if (!keep.has(row.id)) remove.run(row._rowid);
     const update = d.prepare(

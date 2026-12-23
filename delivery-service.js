@@ -206,8 +206,8 @@ async function resolveService(record) {
         // nên gọi thẳng availableServices thay vì listServices (nhận input chữ thường).
         services = await vtp.availableServices(buildPricePayload(record));
     } catch (error) {
-        // Lỗi mạng: không kết luận được, để lần thử sau xử lý.
-        throw Object.assign(error, { network: true });
+        // Chỉ xem là lỗi mạng khi kết nối/timeout thực sự thất bại; lỗi xác thực/dữ liệu để báo lỗi rõ.
+        throw error;
     }
     const wanted = String(record.service || '').trim();
     if (wanted && services.some((s) => s.code === wanted)) return wanted;
@@ -489,6 +489,13 @@ async function processOrderAction(task, record) {
         });
         return;
     }
+    if ((type === 4 || type === 5) && !['confirmed', 'submitted'].includes(record.status)) {
+        finishTask(task.id, {
+            status: 'failed',
+            lastError: 'Đơn đã bàn giao hoặc kết thúc, không thể hủy qua Viettel Post.'
+        });
+        return;
+    }
     try {
         await vtp.updateOrder(type, record.shipmentCode, text(payload.note, 150));
         if (decision && readOrder(record.id)?.returnRequestId === payload.returnRequestId) {
@@ -609,6 +616,13 @@ function scheduleDelivery(delay = 0) {
     }, delay);
 }
 
+function stopDelivery() {
+    if (timer) {
+        clearTimeout(timer);
+        timer = null;
+    }
+}
+
 // Nhận webhook Viettel Post. Trả về true nếu đã ghi nhận (idempotent), không ném với sự kiện trùng.
 function handleWebhook(payload) {
     const data = payload && payload.DATA ? payload.DATA : payload;
@@ -630,14 +644,18 @@ function handleWebhook(payload) {
             .get(reference, reference, reference);
         if (record && JSON.parse(record.extra || '{}')?.carrierType === 'self')
             return { recorded: false, reason: 'self_delivery' };
+        if (record && ['cancelled', 'returned'].includes(record.status))
+            return { recorded: false, reason: 'terminal_order' };
         if (record && record.shipmentCode && record.shipmentCode !== text(data.ORDER_NUMBER, 200))
             return { recorded: false, reason: 'shipment_mismatch' };
         if (record) {
-            d.prepare('UPDATE delivery_orders SET shipmentCode=?, updatedAt=? WHERE id=?').run(
-                text(data.ORDER_NUMBER, 200),
-                nowIso(),
-                record.id
-            );
+            const recoveredStatus = record.status === 'confirmed' ? 'submitted' : record.status;
+            const cleanOrderNo = text(data.ORDER_NUMBER, 200);
+            d.prepare(
+                'UPDATE delivery_orders SET shipmentCode=?, status=?, updatedAt=? WHERE id=?'
+            ).run(cleanOrderNo, recoveredStatus, nowIso(), record.id);
+            record.shipmentCode = cleanOrderNo;
+            record.status = recoveredStatus;
             db.bumpRevision();
         }
     }
@@ -691,17 +709,11 @@ function handleWebhook(payload) {
             pods.length ? JSON.stringify(pods.slice(0, 10)) : ''
         );
     }
-    // C1: đối soát COD theo số tiền hãng báo đã thu. Chỉ ghi nhận "hãng đã thu",
-    // KHÔNG coi là đã về tài khoản; đối soát tiền về vẫn do cửa hàng xác nhận.
-    if (
-        !already &&
-        statusCode === 501 &&
-        !['returning', 'returned', 'cancelled'].includes(record.status)
-    )
-        reconcileCod(record.id, data);
-    // Đồng bộ cước vận chuyển thực tế hãng báo (MONEY_TOTALFEE) vào đơn.
+    // Đồng bộ cước vận chuyển thực tế hãng báo (MONEY_TOTALFEE) vào đơn đang hoạt động.
     const actualCarrierFee = Number(data.MONEY_TOTALFEE);
     if (
+        !already &&
+        !['cancelled', 'returned'].includes(record.status) &&
         Number.isFinite(actualCarrierFee) &&
         actualCarrierFee > 0 &&
         actualCarrierFee !== Number(record.carrierFee)
@@ -724,9 +736,20 @@ function handleWebhook(payload) {
             extra=json_set(extra,'$.returnRequestId',?,'$.returnApproved',0), updatedAt=? WHERE id=?`
         ).run(id, nowIso(), record.id);
         db.bumpRevision();
+        try {
+            const tg = require('./telegram-ai-service');
+            void tg.notifyAlert({
+                title: '⚠️ Viettel Post yêu cầu duyệt chuyển hoàn (505)',
+                body: `• Đơn giao hàng: ${record.code}${record.shipmentCode ? ` (VĐ: ${record.shipmentCode})` : ''}\n• Người nhận: ${record.receiverName || ''} (${record.receiverPhone || ''})\n• Chi nhánh: ${record.branch || ''}\n• Vui lòng vào mục Giao hàng trên NKiot để chọn Duyệt hoàn hoặc Giao tiếp.`,
+                branch: record.branch || ''
+            });
+        } catch {}
         return { recorded: true, deliveryId: record.id, status: statusCode };
     }
     const next = applyStatus({ ...record }, statusCode);
+    // C1: đối soát COD theo số tiền hãng báo đã thu. Chỉ chạy khi trạng thái giao thành công hợp lệ.
+    if (!already && statusCode === 501 && next.status === 'delivered')
+        reconcileCod(record.id, data);
     if (recordExtra.returnRequestId && ['delivered', 'returning'].includes(next.status))
         patchOrderExtra(record.id, { returnRequestId: null, returnApproved: false });
     if (next.status === record.status)
@@ -739,7 +762,12 @@ function handleWebhook(payload) {
             cancelWithReversal(record.id, text(data.STATUS_NAME, 500));
         } catch (error) {
             console.error('Không thể đảo ngược đơn giao hàng khi hãng hủy:', error.message);
-            // Giữ trạng thái hủy ở bảng vận đơn (đã chốt) và không làm rơi webhook.
+            // Vẫn chốt trạng thái hủy ở bảng vận đơn để nhân viên không tiếp tục sửa/bàn giao đơn đã hủy.
+            d.prepare("UPDATE delivery_orders SET status='cancelled', updatedAt=? WHERE id=?").run(
+                nowIso(),
+                record.id
+            );
+            db.bumpRevision();
         }
         // Đồng bộ lại trạng thái cuối từ DB (đã được domain cập nhật).
         const finalRow = d.prepare('SELECT status FROM delivery_orders WHERE id=?').get(record.id);
@@ -948,6 +976,21 @@ function reconcileCod(deliveryId, data) {
     ).run(collected, status, text(note, 500), now, rec.id);
     setOrderCodStatus(deliveryId, status);
     db.bumpRevision();
+    if (status === 'disputed') {
+        try {
+            const orderRow = d
+                .prepare(
+                    'SELECT code, shipmentCode, receiverName, branch FROM delivery_orders WHERE id=?'
+                )
+                .get(deliveryId);
+            const tg = require('./telegram-ai-service');
+            void tg.notifyAlert({
+                title: '⚠️ Cảnh báo lệch tiền COD Viettel Post',
+                body: `• Đơn: ${orderRow?.code || deliveryId}${orderRow?.shipmentCode ? ` (VĐ: ${orderRow.shipmentCode})` : ''}\n• Người nhận: ${orderRow?.receiverName || ''}\n• Chi tiết: ${note}`,
+                branch: orderRow?.branch || ''
+            });
+        } catch {}
+    }
 }
 
 // ===== A3: Sửa thông tin vận đơn đã gửi hãng =====
@@ -990,17 +1033,25 @@ function enqueueOrderEdit(deliveryId, changes = {}) {
     if (!order.shipmentCode) return { ok: false, reason: 'no_shipment_code' };
     if (!['confirmed', 'submitted'].includes(order.status))
         return { ok: false, reason: 'not_editable' };
-    if (changes.codRequested != null && Number(changes.codRequested) !== order.codRequested)
+    if (
+        changes.codRequested !== undefined &&
+        changes.codRequested !== null &&
+        changes.codRequested !== '' &&
+        Number(changes.codRequested) !== order.codRequested
+    )
         return { ok: false, reason: 'cod_locked' };
+    const REQUIRED_TEXT = new Set(['receiverName', 'receiverPhone', 'receiverAddress']);
     const patch = {};
     for (const key of EDITABLE_FIELDS) {
-        if (changes[key] === undefined || changes[key] === '') continue;
+        if (changes[key] === undefined || changes[key] === null || changes[key] === '') continue;
         if (key === 'weightGram') {
             const n = Number(changes[key]);
             if (!Number.isFinite(n) || n < 0) return { ok: false, reason: 'invalid_value' };
             patch[key] = Math.round(n);
         } else {
-            patch[key] = text(String(changes[key]), 200).trim();
+            const trimmed = text(String(changes[key]), 200).trim();
+            if (!trimmed && REQUIRED_TEXT.has(key)) return { ok: false, reason: 'invalid_value' };
+            patch[key] = trimmed;
         }
     }
     if (!Object.keys(patch).length) return { ok: false, reason: 'nothing_to_change' };
@@ -1055,7 +1106,6 @@ async function quoteService(input) {
 
 // ===== D4: In nhãn hàng loạt (tối đa 100 vận đơn/lần) =====
 async function batchLabelUrl(orderIds, { size = 'A5', showPostage = 0 } = {}) {
-    const d = db.getDb();
     const ids = [...new Set((Array.isArray(orderIds) ? orderIds : []).map(String))].slice(0, 100);
     const orders = [];
     for (const id of ids) {
@@ -1078,12 +1128,7 @@ async function batchLabelUrl(orderIds, { size = 'A5', showPostage = 0 } = {}) {
         error.status = 502;
         throw error;
     }
-    const now = nowIso();
-    for (const o of orders)
-        d.prepare(
-            'UPDATE delivery_orders SET printCode=?, printExpiresAt=?, updatedAt=? WHERE id=?'
-        ).run(printCode, expiresAt, now, o.id);
-    db.bumpRevision();
+    // Không ghi đè printCode từng đơn bằng mã in hàng loạt để tránh in lại cả lô hoặc lộ nhãn liên chi nhánh.
     const host = /partnerdev/i.test(vtp.currentBaseUrl()) ? LABEL_HOST_DEV : LABEL_HOST_PROD;
     const type = LABEL_TYPES[String(size).toUpperCase()] || LABEL_TYPES.A5;
     return {
@@ -1097,6 +1142,7 @@ module.exports = {
     enabled,
     processPendingTasks,
     scheduleDelivery,
+    stopDelivery,
     handleWebhook,
     applyStatus,
     mapVtpStatus,

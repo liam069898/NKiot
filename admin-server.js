@@ -103,10 +103,17 @@ function createAdminServer({ dataDir, password, hubUrl, scheduleHour } = {}) {
         backupState.timer = setTimeout(
             async () => {
                 try {
-                    await provisioner.backupAll();
+                    const results = await provisioner.backupAll();
                     backupState.lastRunAt = new Date().toISOString();
-                    backupState.lastError = null;
-                    console.log(`Sao lưu tự động xong: ${backupState.lastRunAt}`);
+                    const failed = (results || []).filter((item) => !item.success);
+                    backupState.lastError = failed.length
+                        ? failed.map((item) => `${item.id}: ${item.error}`).join('; ')
+                        : null;
+                    console.log(
+                        `Sao lưu tự động xong: ${results.filter((i) => i.success).length}/${results.length} thành công (${backupState.lastRunAt})`
+                    );
+                    if (backupState.lastError)
+                        console.error('Sao lưu tự động có lỗi:', backupState.lastError);
                 } catch (error) {
                     backupState.lastError = error.message;
                     console.error('Sao lưu tự động thất bại:', error.message);
@@ -239,7 +246,10 @@ function createAdminServer({ dataDir, password, hubUrl, scheduleHour } = {}) {
                         if (fs.existsSync(backupPath)) fs.unlinkSync(backupPath);
                     } catch {}
                 };
-                stream.on('error', cleanup);
+                stream.on('error', () => {
+                    cleanup();
+                    if (!res.writableEnded) res.destroy();
+                });
                 res.on('finish', cleanup);
                 res.on('close', cleanup);
                 stream.pipe(res);
@@ -295,7 +305,7 @@ function createAdminServer({ dataDir, password, hubUrl, scheduleHour } = {}) {
     async function catchUpBackups() {
         const now = new Date();
         if (now.getHours() < backupState.hour) return;
-        const today = backup.scheduledFilename('daily', now).name;
+        const today = backup.scheduledFilename('daily', now, { local: true }).name;
         const missing = provisioner
             .backupStatusAll()
             .filter((target) => !target.files.some((file) => file.name === today));

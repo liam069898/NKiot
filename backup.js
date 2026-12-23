@@ -1,4 +1,5 @@
 'use strict';
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
@@ -58,11 +59,13 @@ function rotateBackups(source, directory, keep = 7) {
 
 // Tên file theo lịch: một bản mỗi ngày (ghi đè trong ngày) và một bản mỗi tuần (ISO week).
 // Tên cố định để lịch chạy nhiều lần trong ngày không sinh hàng loạt file.
-function scheduledFilename(kind, date = new Date()) {
-    const iso = date.toISOString();
-    const day = iso.slice(0, 10).replace(/-/g, '');
+function scheduledFilename(kind, date = new Date(), { local = false } = {}) {
+    const year = local ? date.getFullYear() : date.getUTCFullYear();
+    const month = local ? date.getMonth() : date.getUTCMonth();
+    const dayOfMonth = local ? date.getDate() : date.getUTCDate();
+    const day = `${year}${String(month + 1).padStart(2, '0')}${String(dayOfMonth).padStart(2, '0')}`;
     if (kind === 'weekly') {
-        const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+        const d = new Date(Date.UTC(year, month, dayOfMonth));
         const dayNum = d.getUTCDay() || 7;
         d.setUTCDate(d.getUTCDate() + 4 - dayNum);
         const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
@@ -93,7 +96,7 @@ function validateHubBackup(filename) {
 function writeVerifiedBackup(source, destination, { validate = validateBackup } = {}) {
     const target = path.resolve(destination);
     fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-    const temp = `${target}.tmp-${process.pid}-${Date.now()}`;
+    const temp = `${target}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
     try {
         backupDatabase(source, temp);
         validate(temp);
@@ -111,22 +114,32 @@ function writeVerifiedBackup(source, destination, { validate = validateBackup } 
 
 // Giữ `dailyKeep` bản ngày gần nhất và `weeklyKeep` bản tuần gần nhất; xóa phần còn lại.
 function pruneBackups(directory, { dailyKeep = 7, weeklyKeep = 4 } = {}) {
+    if (
+        !Number.isSafeInteger(dailyKeep) ||
+        dailyKeep < 1 ||
+        !Number.isSafeInteger(weeklyKeep) ||
+        weeklyKeep < 1
+    )
+        throw new Error('Số bản sao phải hơn 0.');
     const dir = path.resolve(directory);
     if (!fs.existsSync(dir)) return { removed: [], kept: [] };
-    for (const [label, keep, pattern] of [
+    const removed = [];
+    for (const [, keep, pattern] of [
         ['daily', dailyKeep, /^daily-\d{8}\.db$/],
         ['weekly', weeklyKeep, /^weekly-\d{4}-W\d{2}\.db$/]
     ]) {
-        if (!Number.isSafeInteger(keep) || keep < 1) throw new Error('Số bản sao phải hơn 0.');
         const files = fs
             .readdirSync(dir)
             .filter((name) => pattern.test(name))
             .sort()
             .reverse();
-        for (const old of files.slice(keep)) fs.unlinkSync(path.join(dir, old));
+        for (const old of files.slice(keep)) {
+            fs.unlinkSync(path.join(dir, old));
+            removed.push(old);
+        }
     }
     return {
-        removed: [],
+        removed: removed.sort(),
         kept: fs
             .readdirSync(dir)
             .filter((name) => /^(?:daily|weekly)-\S+\.db$/.test(name))

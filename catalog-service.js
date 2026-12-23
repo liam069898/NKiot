@@ -232,6 +232,7 @@ function createCatalog(user, input = {}) {
             const branchName = p.branch || FALLBACK_BRANCH;
             if (branchName !== targetBranch) return false;
             if (user.role !== 'admin' && !allowedBranches.has(branchName)) return false;
+            if (wantId && wantCode) return String(p.id) === wantId && p.code === wantCode;
             return (wantId && String(p.id) === wantId) || (wantCode && p.code === wantCode);
         });
         if (!candidates.length) fail(`Không tìm thấy sản phẩm hợp lệ ở mục #${idx + 1}.`, 404);
@@ -273,12 +274,13 @@ function createCatalog(user, input = {}) {
             ? imeiDetail.salePrice
             : null;
         const defaultPrice = imeiSalePrice !== null ? imeiSalePrice : Number(primary.price) || 0;
-        const customPrice =
-            itemObj.displayPrice !== undefined &&
-            itemObj.displayPrice !== null &&
-            itemObj.displayPrice !== ''
-                ? Number(itemObj.displayPrice)
-                : defaultPrice;
+        const rawDisplayPrice = itemObj.displayPrice;
+        const hasCustomPrice =
+            rawDisplayPrice !== undefined &&
+            rawDisplayPrice !== null &&
+            typeof rawDisplayPrice !== 'boolean' &&
+            String(rawDisplayPrice).trim() !== '';
+        const customPrice = hasCustomPrice ? Number(rawDisplayPrice) : defaultPrice;
         if (!Number.isFinite(customPrice) || customPrice < 0)
             fail(`Giá hiển thị không hợp lệ ở sản phẩm "${primary.name}".`, 400);
         const customDesc =

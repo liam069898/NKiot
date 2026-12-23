@@ -2802,7 +2802,8 @@
                         type="button"
                         onclick="openSettingsModal()"
                         class="w-8 h-8 rounded-[6px] bg-[#F7F7F7] hover:bg-[#FFF6EE] border border-[#E6EAED] hover:border-[#FED7AA] text-[#646B72] hover:text-[#E04F16] flex items-center justify-center transition flex-shrink-0"
-                        title="Cài đặt cửa hàng & VietQR"
+                        title="Thiết lập hệ thống & Kết nối"
+                        aria-label="Thiết lập hệ thống"
                     >
                         <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
                             <path
@@ -2875,6 +2876,36 @@
                                 </div>
                             </div>
                             <div class="py-1">
+                                <button
+                                    id="btn-menu-settings"
+                                    type="button"
+                                    onclick="
+                                        openSettingsModal();
+                                        toggleUserMenu(false);
+                                    "
+                                    class="w-full text-left px-3 py-2 rounded-[6px] text-[12.5px] font-medium text-[#212B36] hover:bg-[#FFF6EE] hover:text-[#E04F16] transition flex items-center space-x-2"
+                                >
+                                    <svg
+                                        class="w-4 h-4 text-[#FE9F43]"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        viewBox="0 0 24 24"
+                                    >
+                                        <path
+                                            stroke-linecap="round"
+                                            stroke-linejoin="round"
+                                            stroke-width="2"
+                                            d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
+                                        />
+                                        <path
+                                            stroke-linecap="round"
+                                            stroke-linejoin="round"
+                                            stroke-width="2"
+                                            d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+                                        />
+                                    </svg>
+                                    <span>Thiết lập hệ thống &amp; Kết nối</span>
+                                </button>
                                 <button
                                     id="btn-menu-staff-mgmt"
                                     type="button"
@@ -3309,6 +3340,73 @@
                                     />
                                 </svg>
                                 <span class="sidebar-label">Báo cáo</span>
+                            </button>
+                        </div>
+
+                        <div
+                            class="sidebar-divider my-2 border-t border-[#E6EAED]"
+                            data-sidebar-divider="system"
+                        ></div>
+                        <div class="sidebar-group-title" data-sidebar-group="system">Hệ thống</div>
+                        <div class="space-y-0.5" data-sidebar-group="system">
+                            <button
+                                id="nav-settings"
+                                type="button"
+                                onclick="
+                                    openSettingsModal();
+                                    closeMobileSidebar();
+                                "
+                                title="Thiết lập hệ thống & Kết nối"
+                                class="nav-btn"
+                                data-perm="settings"
+                            >
+                                <svg
+                                    class="nav-icon"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="1.9"
+                                    viewBox="0 0 24 24"
+                                    aria-hidden="true"
+                                >
+                                    <path
+                                        stroke-linecap="round"
+                                        stroke-linejoin="round"
+                                        d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
+                                    />
+                                    <path
+                                        stroke-linecap="round"
+                                        stroke-linejoin="round"
+                                        d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+                                    />
+                                </svg>
+                                <span class="sidebar-label">Thiết lập</span>
+                            </button>
+                            <button
+                                id="nav-staff"
+                                type="button"
+                                onclick="
+                                    openStaffModal();
+                                    closeMobileSidebar();
+                                "
+                                title="Quản lý nhân viên & Phân quyền"
+                                class="nav-btn"
+                                data-perm="users"
+                            >
+                                <svg
+                                    class="nav-icon"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="1.9"
+                                    viewBox="0 0 24 24"
+                                    aria-hidden="true"
+                                >
+                                    <path
+                                        stroke-linecap="round"
+                                        stroke-linejoin="round"
+                                        d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"
+                                    />
+                                </svg>
+                                <span class="sidebar-label">Nhân viên</span>
                             </button>
                         </div>
                     </nav>
@@ -8422,6 +8520,20 @@
                                 <span id="pos-checkout-btn-label">THANH TOÁN</span>
                             </button>
                         </div>
+                        <div
+                            id="pos-save-status-bar"
+                            class="hidden mt-2 px-2.5 py-2 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-xs"
+                        >
+                            <span id="pos-save-status-text" class="font-medium text-amber-800"></span>
+                            <button
+                                id="pos-reconcile-btn"
+                                type="button"
+                                onclick="forceSyncDatabase()"
+                                class="px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs flex-shrink-0 transition"
+                            >
+                                Kiểm tra kết quả
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -8769,21 +8881,24 @@
         <div
             id="bill-custom-modal"
             class="kv-modal hidden fixed inset-0 bg-black/50 backdrop-blur-md z-[160] flex items-center justify-center p-3 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bill-custom-modal-title"
         >
             <div
-                class="bg-white/95 backdrop-blur-2xl rounded-2xl shadow-2xl max-w-5xl w-full p-4 sm:p-5 border border-white/80 max-h-[94vh] flex flex-col"
+                class="bg-white rounded-2xl shadow-2xl max-w-5xl w-full border border-[#E6EAED] max-h-[94vh] overflow-hidden flex flex-col"
             >
                 <!-- Modal Header -->
                 <div
-                    class="flex justify-between items-center mb-3 pb-2.5 border-b border-gray-100 flex-shrink-0"
+                    class="flex justify-between items-center px-5 py-3.5 border-b border-[#E6EAED] bg-white flex-shrink-0"
                 >
-                    <div class="flex items-center space-x-2.5">
+                    <div class="flex items-center space-x-3">
                         <div
-                            class="w-8 h-8 rounded-xl bg-blue-500/10 text-[#E04F16] flex items-center justify-center flex-shrink-0"
+                            class="w-9 h-9 rounded-xl bg-[#FFF6EE] border border-[#FED7AA] text-[#E04F16] flex items-center justify-center flex-shrink-0"
                             aria-hidden="true"
                         >
                             <svg
-                                class="w-4 h-4"
+                                class="w-4.5 h-4.5"
                                 fill="none"
                                 stroke="currentColor"
                                 stroke-width="2"
@@ -8797,18 +8912,22 @@
                             </svg>
                         </div>
                         <div>
-                            <h3 class="font-bold text-[16px] text-gray-900">
-                                Tùy biến mẫu in hóa đơn chuyên sâu
+                            <h3
+                                id="bill-custom-modal-title"
+                                class="font-bold text-[16px] text-[#092C4C] tracking-tight"
+                            >
+                                Tùy biến mẫu in hóa đơn
                             </h3>
-                            <div class="text-[11.5px] text-gray-500">
-                                Tùy chỉnh khổ giấy, cỡ chữ, bố cục và nội dung hóa đơn theo ý muốn
+                            <div class="text-[12px] text-[#646B72]">
+                                Tùy chỉnh khổ giấy, cỡ chữ, bố cục và nội dung hóa đơn kèm xem trước trực tiếp
                             </div>
                         </div>
                     </div>
                     <button
                         type="button"
                         onclick="closeBillCustomModal()"
-                        class="w-8 h-8 rounded-full bg-gray-100/80 hover:bg-gray-200 text-gray-500 hover:text-gray-800 flex items-center justify-center font-bold text-sm transition"
+                        aria-label="Đóng"
+                        class="w-8 h-8 rounded-full bg-[#F7F7F7] hover:bg-[#E6EAED] text-[#646B72] hover:text-[#092C4C] flex items-center justify-center transition"
                     >
                         <svg
                             class="w-4 h-4"
@@ -8824,7 +8943,7 @@
 
                 <!-- Modal Body (2 Columns: Controls on left, Live Preview on right) -->
                 <div
-                    class="grid grid-cols-1 lg:grid-cols-12 gap-4 overflow-y-auto flex-1 pr-1 text-[12.5px] my-1"
+                    class="grid grid-cols-1 lg:grid-cols-12 gap-4 overflow-y-auto flex-1 p-4 sm:p-5 bg-[#F9FAFB]/60 text-[12.5px]"
                 >
                     <!-- Left: Customization Tabs (7 Cols) -->
                     <div
@@ -8833,39 +8952,43 @@
                     >
                         <!-- Tab Switcher Header -->
                         <div
-                            class="flex items-center gap-1 bg-gray-100/90 p-1 rounded-xl border border-gray-200/70 text-[12px] flex-shrink-0"
+                            class="flex items-center gap-1 bg-[#F1F5F9] p-1 rounded-xl border border-[#E6EAED] text-[12px] flex-shrink-0"
                         >
                             <button
                                 type="button"
                                 id="bill-tab-btn-format"
                                 onclick="switchBillCustomTab('format')"
-                                class="bill-tab-btn flex-1 py-1.5 px-2 rounded-lg bg-white text-[#E04F16] font-bold text-center transition flex items-center justify-center space-x-1"
+                                class="bill-tab-btn flex-1 py-1.5 px-2 rounded-lg bg-white text-[#E04F16] font-bold text-center transition flex items-center justify-center gap-1.5 shadow-2xs"
                             >
-                                <span>📄 Khổ & Font</span>
+                                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                                <span>Khổ &amp; Font</span>
                             </button>
                             <button
                                 type="button"
                                 id="bill-tab-btn-store"
                                 onclick="switchBillCustomTab('store')"
-                                class="bill-tab-btn flex-1 py-1.5 px-2 rounded-lg text-gray-600 font-medium hover:text-gray-900 text-center transition flex items-center justify-center space-x-1"
+                                class="bill-tab-btn flex-1 py-1.5 px-2 rounded-lg text-[#646B72] font-medium hover:text-[#092C4C] text-center transition flex items-center justify-center gap-1.5"
                             >
-                                <span>🏪 Cửa hàng</span>
+                                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 9l1-5h16l1 5M5 9v11a1 1 0 001 1h12a1 1 0 001-1V9"/></svg>
+                                <span>Cửa hàng</span>
                             </button>
                             <button
                                 type="button"
                                 id="bill-tab-btn-items"
                                 onclick="switchBillCustomTab('items')"
-                                class="bill-tab-btn flex-1 py-1.5 px-2 rounded-lg text-gray-600 font-medium hover:text-gray-900 text-center transition flex items-center justify-center space-x-1"
+                                class="bill-tab-btn flex-1 py-1.5 px-2 rounded-lg text-[#646B72] font-medium hover:text-[#092C4C] text-center transition flex items-center justify-center gap-1.5"
                             >
-                                <span>🛒 Chi tiết đơn</span>
+                                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2"/></svg>
+                                <span>Chi tiết đơn</span>
                             </button>
                             <button
                                 type="button"
                                 id="bill-tab-btn-footer"
                                 onclick="switchBillCustomTab('footer')"
-                                class="bill-tab-btn flex-1 py-1.5 px-2 rounded-lg text-gray-600 font-medium hover:text-gray-900 text-center transition flex items-center justify-center space-x-1"
+                                class="bill-tab-btn flex-1 py-1.5 px-2 rounded-lg text-[#646B72] font-medium hover:text-[#092C4C] text-center transition flex items-center justify-center gap-1.5"
                             >
-                                <span>💳 Thanh toán & Ký</span>
+                                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
+                                <span>Thanh toán &amp; Ký</span>
                             </button>
                         </div>
 
@@ -8873,15 +8996,16 @@
                         <div id="bill-tab-content-format" class="bill-tab-content space-y-3">
                             <!-- Quick Presets -->
                             <div
-                                class="bg-blue-50/60 border border-blue-100 rounded-xl p-2.5 space-y-1.5"
+                                class="bg-[#FFF6EE]/70 border border-[#FED7AA] rounded-xl p-3 space-y-2"
                             >
                                 <div class="flex items-center justify-between">
                                     <span
-                                        class="font-bold text-[#E04F16] text-[12px] flex items-center space-x-1"
+                                        class="font-bold text-[#092C4C] text-[12px] flex items-center gap-1.5"
                                     >
-                                        <span>✨ Gợi ý mẫu nhanh theo ngành hàng</span>
+                                        <svg class="w-3.5 h-3.5 text-[#E04F16]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+                                        <span>Gợi ý mẫu nhanh theo ngành hàng</span>
                                     </span>
-                                    <span class="text-[11px] text-gray-500"
+                                    <span class="text-[11px] text-[#646B72]"
                                         >1 chạm áp dụng ngay</span
                                     >
                                 </div>
@@ -8889,7 +9013,7 @@
                                     <button
                                         type="button"
                                         onclick="applyBillPreset('minimal')"
-                                        class="px-2 py-1.5 rounded-lg bg-white hover:bg-blue-50 border border-blue-200/90 text-gray-800 text-[11px] font-medium transition text-center shadow-2xs hover:border-[#FE9F43] active:scale-95"
+                                        class="px-2 py-1.5 rounded-lg bg-white hover:bg-[#FFF6EE] border border-[#E6EAED] text-[#212B36] text-[11px] font-semibold transition text-center hover:border-[#FE9F43] active:scale-95"
                                         title="Khổ K80, siêu gọn, ẩn trường thừa, tiết kiệm giấy"
                                     >
                                         <div class="font-bold text-[#E04F16]">⚡ Tối giản</div>
@@ -9506,7 +9630,7 @@
                                     <button
                                         type="button"
                                         onclick="
-                                            openSettingsModal();
+                                            openSettingsModal('payment');
                                             closeBillCustomModal();
                                         "
                                         class="text-[11px] text-[#E04F16] hover:underline font-medium flex items-center space-x-1"
@@ -9649,22 +9773,22 @@
                     <!-- Right: Live Preview Panel (5 Cols) -->
                     <div
                         id="bill-custom-preview-col"
-                        class="lg:col-span-5 bg-gray-100/90 rounded-2xl p-3 sm:p-3.5 flex flex-col border border-gray-200/70 max-h-[72vh] min-h-[380px] transition-all duration-200"
+                        class="lg:col-span-5 bg-[#F1F5F9]/90 rounded-2xl p-3 sm:p-3.5 flex flex-col border border-[#E6EAED] max-h-[72vh] min-h-[380px] transition-all duration-200"
                     >
                         <div
-                            class="flex items-center justify-between pb-2 border-b border-gray-200/60 mb-2 flex-shrink-0"
+                            class="flex items-center justify-between pb-2 border-b border-[#E6EAED] mb-2 flex-shrink-0"
                         >
                             <div class="flex items-center space-x-2">
                                 <span
                                     class="w-2 h-2 rounded-full bg-emerald-500 flex-shrink-0"
                                     aria-hidden="true"
                                 ></span>
-                                <span class="font-bold text-gray-700 text-[12px]"
+                                <span class="font-bold text-[#092C4C] text-[12px]"
                                     >Xem trước trực tiếp</span
                                 >
                                 <span
                                     id="bill-preview-paper-badge"
-                                    class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100/80 text-[#E04F16]"
+                                    class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FFF6EE] border border-[#FED7AA] text-[#E04F16]"
                                 >
                                     K80 • Tiêu chuẩn
                                 </span>
@@ -9673,7 +9797,7 @@
                                 type="button"
                                 id="bill-preview-expand-btn"
                                 onclick="toggleBillPreviewExpand()"
-                                class="p-1.5 rounded-lg bg-white hover:bg-gray-100 border border-gray-200 text-gray-600 hover:text-gray-900 transition flex items-center space-x-1 text-[11px]"
+                                class="p-1.5 rounded-lg bg-white hover:bg-gray-100 border border-[#E6EAED] text-[#646B72] hover:text-[#092C4C] transition flex items-center space-x-1 text-[11px]"
                                 title="Phóng to / Thu nhỏ vùng xem trước"
                             >
                                 <svg
@@ -9699,7 +9823,7 @@
                         <div class="overflow-y-auto flex-1 flex justify-center py-1 px-1">
                             <div
                                 id="bill-preview-paper"
-                                class="bg-white rounded-lg p-3 shadow-md border border-gray-200 text-gray-800 transition-all text-center w-full"
+                                class="bg-white rounded-lg p-3 shadow-md border border-[#E6EAED] text-gray-800 transition-all text-center w-full"
                             ></div>
                         </div>
                     </div>
@@ -9707,14 +9831,15 @@
 
                 <!-- Modal Footer -->
                 <div
-                    class="flex justify-between items-center pt-3 border-t border-gray-100/80 mt-2 flex-shrink-0"
+                    class="flex flex-wrap justify-between items-center gap-2 px-5 py-3 border-t border-[#E6EAED] bg-white flex-shrink-0"
                 >
                     <button
                         type="button"
                         onclick="resetBillCustomConfig()"
-                        class="text-rose-600 hover:text-rose-800 text-[12px] font-medium transition"
+                        class="text-rose-600 hover:text-rose-800 text-[12px] font-semibold transition flex items-center gap-1"
                     >
-                        ↺ Khôi phục mặc định
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                        <span>Khôi phục mặc định</span>
                     </button>
                     <div class="flex space-x-2">
                         <button
@@ -9727,7 +9852,7 @@
                         <button
                             type="button"
                             onclick="printTestBillTemplate()"
-                            class="px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#E04F16] border border-blue-200 font-bold text-[13px] transition flex items-center space-x-1"
+                            class="px-3.5 py-2 rounded-xl bg-[#FFF6EE] hover:bg-[#FFEDD5] text-[#E04F16] border border-[#FED7AA] font-bold text-[13px] transition flex items-center space-x-1"
                         >
                             <svg
                                 class="w-3.5 h-3.5"
@@ -12647,24 +12772,62 @@
             </div>
         </div>
 
-        <!-- 5. STORE SETTINGS & VIETQR MODAL -->
+        <!-- 5. STORE SETTINGS & INTEGRATIONS CENTER MODAL -->
         <div
             id="settings-modal"
-            class="kv-modal hidden fixed inset-0 bg-black/40 backdrop-blur-md z-[100] flex items-center justify-center p-4"
+            class="kv-modal hidden fixed inset-0 bg-black/45 backdrop-blur-md z-[100] flex items-center justify-center p-3 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="settings-modal-title"
         >
             <div
-                class="bg-white/95 backdrop-blur-2xl rounded-2xl shadow-2xl max-w-lg w-full p-5 sm:p-6 max-h-[90vh] overflow-y-auto border border-white/80"
+                class="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[92vh] overflow-hidden flex flex-col border border-[#E6EAED]"
             >
+                <!-- Unified Sticky Header -->
                 <div
-                    class="flex justify-between items-center mb-4 border-b border-gray-100/80 pb-3"
+                    class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[#E6EAED] bg-white flex-shrink-0"
                 >
-                    <h2 class="font-bold text-[17px] text-gray-900 tracking-tight">
-                        Thiết lập cửa hàng & Cấu hình VietQR
-                    </h2>
+                    <div class="flex items-center gap-3 min-w-0">
+                        <span
+                            class="w-9 h-9 rounded-xl bg-[#FFF6EE] border border-[#FED7AA] text-[#E04F16] flex items-center justify-center shrink-0"
+                            aria-hidden="true"
+                        >
+                            <svg
+                                class="w-4.5 h-4.5"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                viewBox="0 0 24 24"
+                            >
+                                <path
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                    d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
+                                />
+                                <path
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                    d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+                                />
+                            </svg>
+                        </span>
+                        <div class="min-w-0">
+                            <h2
+                                id="settings-modal-title"
+                                class="font-bold text-[16px] text-[#092C4C] tracking-tight truncate"
+                            >
+                                Thiết lập hệ thống NKiot
+                            </h2>
+                            <p class="text-[12px] text-[#646B72] truncate">
+                                Thông tin cửa hàng, thương hiệu, VietQR, mẫu in và các kết nối mở rộng
+                            </p>
+                        </div>
+                    </div>
                     <button
                         type="button"
                         onclick="closeModalWithCheck('settings-modal')"
-                        class="w-8 h-8 rounded-full bg-gray-100/80 hover:bg-gray-200/80 text-gray-500 hover:text-gray-800 flex items-center justify-center font-bold text-sm transition"
+                        aria-label="Đóng"
+                        class="w-8 h-8 rounded-full bg-[#F7F7F7] hover:bg-[#E6EAED] text-[#646B72] hover:text-[#092C4C] flex items-center justify-center transition shrink-0"
                     >
                         <svg
                             class="w-4 h-4"
@@ -12677,436 +12840,666 @@
                         </svg>
                     </button>
                 </div>
-                <form onsubmit="saveSettingsFromModal(event)" class="space-y-3.5 text-[13px]">
-                    <!-- Logo & Brand Customization -->
-                    <div
-                        class="p-3.5 bg-white border border-slate-200 rounded-2xl space-y-3 shadow-2xs"
-                    >
-                        <div class="flex items-center justify-between">
-                            <div class="flex items-center space-x-1.5">
-                                <svg
-                                    class="w-4 h-4 text-[#E04F16] flex-shrink-0"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    stroke-width="2"
-                                    viewBox="0 0 24 24"
-                                    aria-hidden="true"
-                                >
-                                    <path
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
-                                        d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"
-                                    />
-                                </svg>
-                                <span class="font-bold text-[#003a70] text-[13.5px]"
-                                    >Logo & Thương hiệu góc trái</span
-                                >
-                            </div>
+
+                <!-- Unified Body: Left Navigation Rail + Tab Content -->
+                <form
+                    id="settings-form"
+                    onsubmit="saveSettingsFromModal(event)"
+                    class="flex-1 min-h-0 flex flex-col overflow-hidden text-[13px]"
+                >
+                    <div class="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
+                        <!-- Navigation Rail -->
+                        <nav
+                            aria-label="Danh mục thiết lập"
+                            class="md:w-52 bg-[#F9FAFB] border-b md:border-b-0 md:border-r border-[#E6EAED] p-2.5 flex md:flex-col gap-1 overflow-x-auto md:overflow-y-auto shrink-0 no-scrollbar"
+                        >
                             <button
                                 type="button"
-                                onclick="resetSettingsLogoToDefault()"
-                                class="text-[11.5px] font-semibold text-blue-600 hover:text-blue-800 hover:underline transition"
+                                id="settings-tab-btn-general"
+                                onclick="switchSettingsTab('general')"
+                                class="settings-tab-btn flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12.5px] font-bold bg-[#FFF6EE] text-[#E04F16] border border-[#FED7AA] whitespace-nowrap transition text-left"
                             >
-                                ↺ Đặt lại mặc định NKiot
+                                <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 9l1-5h16l1 5M5 9v11a1 1 0 001 1h12a1 1 0 001-1V9"/></svg>
+                                <span>Cửa hàng &amp; Logo</span>
                             </button>
-                        </div>
+                            <button
+                                type="button"
+                                id="settings-tab-btn-payment"
+                                onclick="switchSettingsTab('payment')"
+                                class="settings-tab-btn flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#646B72] hover:text-[#092C4C] hover:bg-white border border-transparent whitespace-nowrap transition text-left"
+                            >
+                                <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
+                                <span>Thanh toán &amp; In ấn</span>
+                            </button>
+                            <button
+                                type="button"
+                                id="settings-tab-btn-integrations"
+                                onclick="switchSettingsTab('integrations')"
+                                class="settings-tab-btn flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#646B72] hover:text-[#092C4C] hover:bg-white border border-transparent whitespace-nowrap transition text-left"
+                            >
+                                <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+                                <span>Kết nối &amp; Tích hợp</span>
+                            </button>
+                            <button
+                                type="button"
+                                id="settings-tab-btn-system"
+                                onclick="switchSettingsTab('system')"
+                                class="settings-tab-btn flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#646B72] hover:text-[#092C4C] hover:bg-white border border-transparent whitespace-nowrap transition text-left"
+                            >
+                                <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4"/></svg>
+                                <span>Hệ thống &amp; Dữ liệu</span>
+                            </button>
+                        </nav>
 
-                        <!-- Live Preview Box -->
-                        <div
-                            class="bg-white/95 border border-gray-200/80 rounded-xl p-2.5 flex items-center justify-between shadow-2xs"
-                        >
-                            <span class="text-[11.5px] text-gray-500 font-medium"
-                                >Xem trước hiển thị:</span
-                            >
-                            <div
-                                class="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-gray-50/80 border border-gray-200/70"
-                            >
-                                <svg
-                                    id="preview-logo-svg"
-                                    width="24"
-                                    height="20"
-                                    viewBox="0 0 28 24"
-                                    fill="none"
-                                >
-                                    <circle cx="8" cy="12" r="6.5" fill="#FE9F43" />
-                                    <path
-                                        d="M19.5 3.5C14.8 3.5 11 7.3 11 12C11 16.7 14.8 20.5 19.5 20.5V3.5Z"
-                                        fill="#092C4C"
-                                    />
-                                </svg>
-                                <img
-                                    id="preview-logo-img"
-                                    class="hidden max-h-7 max-w-[130px] sm:max-w-[160px] w-auto h-auto object-contain rounded flex-shrink-0"
-                                    alt="Preview Logo"
-                                />
-                                <span
-                                    id="preview-logo-text"
-                                    class="font-bold text-[17px] tracking-tight text-[#003a70] ml-1"
-                                    >NKiot</span
-                                >
+                        <!-- Tab Panels Container -->
+                        <div class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[#F9FAFB]/60 space-y-4">
+                            <!-- TAB 1: CỬA HÀNG & THƯƠNG HIỆU -->
+                            <div id="settings-tab-panel-general" class="settings-tab-panel space-y-4">
+                                <!-- Logo & Brand Card -->
+                                <div class="p-4 bg-white border border-[#E6EAED] rounded-xl space-y-3">
+                                    <div class="flex items-center justify-between gap-2">
+                                        <div class="flex items-center gap-2">
+                                            <svg
+                                                class="w-4 h-4 text-[#E04F16] shrink-0"
+                                                fill="none"
+                                                stroke="currentColor"
+                                                stroke-width="2"
+                                                viewBox="0 0 24 24"
+                                                aria-hidden="true"
+                                            >
+                                                <path
+                                                    stroke-linecap="round"
+                                                    stroke-linejoin="round"
+                                                    d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"
+                                                />
+                                            </svg>
+                                            <span class="font-bold text-[#092C4C] text-[13.5px]"
+                                                >Logo &amp; Thương hiệu góc trái</span
+                                            >
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onclick="resetSettingsLogoToDefault()"
+                                            class="text-[11.5px] font-semibold text-[#E04F16] hover:underline transition flex items-center gap-1"
+                                        >
+                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                                            <span>Đặt lại mặc định</span>
+                                        </button>
+                                    </div>
+
+                                    <!-- Live Preview Box -->
+                                    <div
+                                        class="bg-[#F9FAFB] border border-[#E6EAED] rounded-xl p-2.5 flex items-center justify-between"
+                                    >
+                                        <span class="text-[11.5px] text-[#646B72] font-medium"
+                                            >Xem trước thanh tiêu đề:</span
+                                        >
+                                        <div
+                                            class="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#E6EAED]"
+                                        >
+                                            <svg
+                                                id="preview-logo-svg"
+                                                width="24"
+                                                height="20"
+                                                viewBox="0 0 28 24"
+                                                fill="none"
+                                            >
+                                                <circle cx="8" cy="12" r="6.5" fill="#FE9F43" />
+                                                <path
+                                                    d="M19.5 3.5C14.8 3.5 11 7.3 11 12C11 16.7 14.8 20.5 19.5 20.5V3.5Z"
+                                                    fill="#092C4C"
+                                                />
+                                            </svg>
+                                            <img
+                                                id="preview-logo-img"
+                                                class="hidden max-h-7 max-w-[130px] sm:max-w-[160px] w-auto h-auto object-contain rounded flex-shrink-0"
+                                                alt="Preview Logo"
+                                            />
+                                            <span
+                                                id="preview-logo-text"
+                                                class="font-bold text-[17px] tracking-tight text-[#092C4C] ml-1"
+                                                >NKiot</span
+                                            >
+                                        </div>
+                                    </div>
+
+                                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        <div>
+                                            <label class="block text-[11.5px] font-semibold text-[#212B36] mb-1"
+                                                >Ảnh Logo</label
+                                            >
+                                            <div class="flex items-center space-x-2">
+                                                <button
+                                                    type="button"
+                                                    onclick="
+                                                        document.getElementById('set-logo-file-input').click()
+                                                    "
+                                                    class="px-3 py-1.5 rounded-xl bg-white border border-[#E6EAED] text-[#212B36] hover:border-[#FE9F43] hover:bg-[#FFF6EE] font-semibold text-[11.5px] transition flex items-center space-x-1.5 whitespace-nowrap"
+                                                >
+                                                    <svg
+                                                        class="w-3.5 h-3.5 text-[#E04F16]"
+                                                        fill="none"
+                                                        stroke="currentColor"
+                                                        viewBox="0 0 24 24"
+                                                    >
+                                                        <path
+                                                            stroke-linecap="round"
+                                                            stroke-linejoin="round"
+                                                            stroke-width="2"
+                                                            d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"
+                                                        />
+                                                    </svg>
+                                                    <span>Tải ảnh từ máy</span>
+                                                </button>
+                                                <input
+                                                    id="set-logo-file-input"
+                                                    type="file"
+                                                    accept="image/*"
+                                                    class="hidden"
+                                                    onchange="handleLogoFileUpload(event)"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onclick="clearSettingsLogoImage()"
+                                                    id="btn-clear-logo-img"
+                                                    class="hidden text-rose-600 hover:text-rose-800 text-[11.5px] font-semibold transition"
+                                                    title="Xóa ảnh logo"
+                                                >
+                                                    Xóa ảnh
+                                                </button>
+                                            </div>
+                                            <input
+                                                id="set-logo-url"
+                                                type="text"
+                                                oninput="updateSettingsLogoPreview()"
+                                                placeholder="Hoặc dán URL ảnh (https://...)"
+                                                class="mt-1.5 w-full border border-[#E6EAED] rounded-xl px-2.5 py-1.5 text-[12px] bg-white focus:outline-none focus:border-[#FE9F43]"
+                                            />
+                                        </div>
+
+                                        <div>
+                                            <label class="block text-[11.5px] font-semibold text-[#212B36] mb-1"
+                                                >Tên thương hiệu cạnh logo</label
+                                            >
+                                            <input
+                                                id="set-logo-text"
+                                                type="text"
+                                                oninput="updateSettingsLogoPreview()"
+                                                placeholder="Ví dụ: NKiot, MyStore..."
+                                                class="w-full border border-[#E6EAED] rounded-xl px-2.5 py-1.5 text-[12.5px] bg-white focus:outline-none focus:border-[#FE9F43]"
+                                            />
+                                            <p class="text-[11px] text-[#646B72] mt-1.5 leading-snug">
+                                                Để trống nếu ảnh logo của bạn đã chứa sẵn tên thương hiệu.
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Store Information Card -->
+                                <div class="p-4 bg-white border border-[#E6EAED] rounded-xl space-y-3">
+                                    <div class="font-bold text-[#092C4C] text-[13.5px]">
+                                        Thông tin cửa hàng &amp; Liên hệ
+                                    </div>
+                                    <div>
+                                        <label class="block text-[12px] font-semibold text-[#212B36] mb-1"
+                                            >Tên cửa hàng</label
+                                        >
+                                        <input
+                                            id="set-store-name"
+                                            type="text"
+                                            class="w-full border border-[#E6EAED] rounded-xl px-3 py-2 capitalize-input focus:outline-none focus:border-[#FE9F43]"
+                                        />
+                                    </div>
+                                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        <div>
+                                            <div class="flex items-center justify-between mb-1">
+                                                <label class="block text-[12px] font-semibold text-[#212B36]"
+                                                    >Chi nhánh đang chọn</label
+                                                >
+                                                <button
+                                                    type="button"
+                                                    onclick="openEditCurrentBranchFromSettings(event)"
+                                                    class="text-[#E04F16] hover:underline text-[11px] font-semibold flex items-center space-x-0.5"
+                                                    title="Chỉnh sửa thông tin chi nhánh hiện tại"
+                                                >
+                                                    <svg
+                                                        class="w-3 h-3"
+                                                        fill="none"
+                                                        stroke="currentColor"
+                                                        viewBox="0 0 24 24"
+                                                    >
+                                                        <path
+                                                            stroke-linecap="round"
+                                                            stroke-linejoin="round"
+                                                            stroke-width="2"
+                                                            d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
+                                                        />
+                                                    </svg>
+                                                    <span>Sửa</span>
+                                                </button>
+                                            </div>
+                                            <input
+                                                id="set-branch"
+                                                type="text"
+                                                class="w-full border border-[#E6EAED] bg-[#F7F7F7] rounded-xl px-3 py-2 focus:outline-none"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label class="block text-[12px] font-semibold text-[#212B36] mb-1"
+                                                >Số điện thoại</label
+                                            >
+                                            <input
+                                                id="set-phone"
+                                                type="text"
+                                                class="w-full border border-[#E6EAED] rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
+                                            />
+                                        </div>
+                                    </div>
+                                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        <div>
+                                            <label class="block text-[12px] font-semibold text-[#212B36] mb-1"
+                                                >Hotline chăm sóc khách</label
+                                            >
+                                            <input
+                                                id="set-hotline"
+                                                type="text"
+                                                class="w-full border border-[#E6EAED] rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label class="block text-[12px] font-semibold text-[#212B36] mb-1"
+                                                >Domain link catalog gửi khách</label
+                                            >
+                                            <input
+                                                id="set-catalog-base-url"
+                                                type="text"
+                                                placeholder="https://shop.tenmien.vn"
+                                                class="w-full border border-[#E6EAED] rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
+                                            />
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label class="block text-[12px] font-semibold text-[#212B36] mb-1"
+                                            >Địa chỉ cửa hàng</label
+                                        >
+                                        <input
+                                            id="set-address"
+                                            type="text"
+                                            class="w-full border border-[#E6EAED] rounded-xl px-3 py-2 capitalize-input focus:outline-none focus:border-[#FE9F43]"
+                                        />
+                                        <p class="text-[11px] text-[#646B72] mt-1">
+                                            Domain catalog chỉ dùng cho link báo giá gửi khách; để trống sẽ dùng domain đang mở NKiot.
+                                        </p>
+                                    </div>
+                                </div>
                             </div>
-                        </div>
 
-                        <div class="space-y-2.5">
-                            <!-- Logo Upload & Link -->
-                            <div>
-                                <label class="block text-[11.5px] font-semibold text-gray-700 mb-1"
-                                    >Ảnh Logo</label
-                                >
-                                <div class="flex items-center space-x-2">
+                            <!-- TAB 2: THANH TOÁN VIETQR & MẪU IN -->
+                            <div
+                                id="settings-tab-panel-payment"
+                                class="settings-tab-panel hidden space-y-4"
+                            >
+                                <div class="p-4 bg-white border border-[#E6EAED] rounded-xl space-y-3">
+                                    <div class="flex items-center justify-between gap-2">
+                                        <div>
+                                            <div class="font-bold text-[#092C4C] text-[13.5px]">
+                                                Tài khoản nhận chuyển khoản VietQR Napas 24/7
+                                            </div>
+                                            <p class="text-[11.5px] text-[#646B72] mt-0.5">
+                                                Hiển thị mã QR tự động theo số tiền đơn hàng trên màn hình POS và hóa đơn in.
+                                            </p>
+                                        </div>
+                                        <span
+                                            id="set-badge-vietqr"
+                                            class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#F7F7F7] text-[#646B72] border border-[#E6EAED] shrink-0"
+                                        >
+                                            Chưa cấu hình
+                                        </span>
+                                    </div>
+                                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        <div>
+                                            <label class="block text-[11.5px] font-semibold text-[#212B36] mb-1"
+                                                >Mã ngân hàng (VCB, TCB, MB...)</label
+                                            >
+                                            <input
+                                                id="set-bank-code"
+                                                type="text"
+                                                placeholder="VD: VCB, MB, TCB"
+                                                class="w-full border border-[#E6EAED] rounded-xl px-3 py-2 uppercase font-bold focus:outline-none focus:border-[#FE9F43]"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label class="block text-[11.5px] font-semibold text-[#212B36] mb-1"
+                                                >Tên ngân hàng</label
+                                            >
+                                            <input
+                                                id="set-bank-name"
+                                                type="text"
+                                                placeholder="VD: Vietcombank, MBBank"
+                                                class="w-full border border-[#E6EAED] rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label class="block text-[11.5px] font-semibold text-[#212B36] mb-1"
+                                                >Số tài khoản</label
+                                            >
+                                            <input
+                                                id="set-bank-account"
+                                                type="text"
+                                                placeholder="Số tài khoản nhận tiền"
+                                                class="w-full border border-[#E6EAED] rounded-xl px-3 py-2 font-mono focus:outline-none focus:border-[#FE9F43]"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label class="block text-[11.5px] font-semibold text-[#212B36] mb-1"
+                                                >Tên chủ tài khoản (Không dấu)</label
+                                            >
+                                            <input
+                                                id="set-bank-owner"
+                                                type="text"
+                                                placeholder="NGUYEN VAN A"
+                                                class="w-full border border-[#E6EAED] rounded-xl px-3 py-2 uppercase focus:outline-none focus:border-[#FE9F43]"
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="p-4 bg-white border border-[#E6EAED] rounded-xl space-y-2.5">
+                                    <div class="font-bold text-[#092C4C] text-[13.5px]">
+                                        In ấn hóa đơn &amp; Đối soát dòng tiền
+                                    </div>
+                                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                        <button
+                                            type="button"
+                                            onclick="openBillCustomModal()"
+                                            class="flex items-center gap-3 p-3 rounded-xl border border-[#E6EAED] hover:border-[#FE9F43] hover:bg-[#FFF6EE]/60 text-left transition group"
+                                        >
+                                            <span
+                                                class="w-9 h-9 rounded-xl bg-[#FFF6EE] border border-[#FED7AA] text-[#E04F16] flex items-center justify-center shrink-0"
+                                                aria-hidden="true"
+                                            >
+                                                <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2m-12-4h12v8H6v-8z"/></svg>
+                                            </span>
+                                            <div class="min-w-0">
+                                                <div class="text-[12.5px] font-bold text-[#092C4C]">
+                                                    Mẫu in hóa đơn
+                                                </div>
+                                                <div class="text-[11px] text-[#646B72] truncate">
+                                                    Khổ K80, K58, A4, A5 &amp; xem trước
+                                                </div>
+                                            </div>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onclick="openBankSettingsFromModal()"
+                                            class="flex items-center gap-3 p-3 rounded-xl border border-[#E6EAED] hover:border-[#FE9F43] hover:bg-[#FFF6EE]/60 text-left transition group"
+                                        >
+                                            <span
+                                                class="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0"
+                                                aria-hidden="true"
+                                            >
+                                                <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M5 10v8m4-8v8m6-8v8m4-8v8M3 20h18M4 10l8-6 8 6"/></svg>
+                                            </span>
+                                            <div class="min-w-0">
+                                                <div class="text-[12.5px] font-bold text-[#092C4C]">
+                                                    Ngân hàng &amp; SePay
+                                                </div>
+                                                <div class="text-[11px] text-[#646B72] truncate">
+                                                    Tự động đồng bộ sao kê &amp; đối soát
+                                                </div>
+                                            </div>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- TAB 3: KẾT NỐI & TÍCH HỢP -->
+                            <div
+                                id="settings-tab-panel-integrations"
+                                class="settings-tab-panel hidden space-y-3"
+                            >
+                                <div class="text-[12px] text-[#646B72]">
+                                    Quản lý các kênh kết nối vận chuyển, trợ lý AI, ngân hàng và API đọc hàng hóa. Mỗi tích hợp lưu cấu hình riêng và mã hóa khóa phía máy chủ.
+                                </div>
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <!-- Telegram AI -->
+                                    <button
+                                        type="button"
+                                        onclick="openTelegramAiModal()"
+                                        class="flex flex-col justify-between gap-2.5 p-3.5 rounded-xl bg-white border border-[#E6EAED] hover:border-[#FE9F43] hover:bg-[#FFF6EE]/40 text-left transition group"
+                                        title="Kết nối Trợ lý AI (OpenAI-compatible) và Telegram Bot"
+                                    >
+                                        <div class="flex items-start justify-between gap-2 w-full">
+                                            <span
+                                                class="w-9 h-9 rounded-xl bg-sky-50 border border-sky-200 text-sky-700 flex items-center justify-center shrink-0"
+                                                aria-hidden="true"
+                                            >
+                                                <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg>
+                                            </span>
+                                            <span
+                                                id="set-badge-tg"
+                                                class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#F7F7F7] text-[#646B72] border border-[#E6EAED]"
+                                            >
+                                                Chưa bật
+                                            </span>
+                                        </div>
+                                        <div>
+                                            <div class="text-[13px] font-bold text-[#092C4C]">
+                                                Trợ lý AI &amp; Telegram
+                                            </div>
+                                            <div class="text-[11.5px] text-[#646B72] mt-0.5 leading-snug">
+                                                Hỏi đáp tiếng Việt, cảnh báo sự cố &amp; tạo giao dịch Cấp 2 có xác nhận
+                                            </div>
+                                        </div>
+                                    </button>
+
+                                    <!-- Viettel Post -->
+                                    <button
+                                        type="button"
+                                        onclick="openVtpConfigModal()"
+                                        class="flex flex-col justify-between gap-2.5 p-3.5 rounded-xl bg-white border border-[#E6EAED] hover:border-[#FE9F43] hover:bg-[#FFF6EE]/40 text-left transition group"
+                                        title="Cấu hình tài khoản Viettel Post để bán giao hàng"
+                                    >
+                                        <div class="flex items-start justify-between gap-2 w-full">
+                                            <span
+                                                class="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0"
+                                                aria-hidden="true"
+                                            >
+                                                <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a1 1 0 001 1h1M5 17a2 2 0 104 0m-4 0a2 2 0 114 0m6 0a2 2 0 104 0m-4 0a2 2 0 114 0"/></svg>
+                                            </span>
+                                            <span
+                                                id="set-badge-vtp"
+                                                class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#F7F7F7] text-[#646B72] border border-[#E6EAED]"
+                                            >
+                                                Chưa cấu hình
+                                            </span>
+                                        </div>
+                                        <div>
+                                            <div class="text-[13px] font-bold text-[#092C4C]">
+                                                Kết nối Viettel Post
+                                            </div>
+                                            <div class="text-[11.5px] text-[#646B72] mt-0.5 leading-snug">
+                                                Tạo vận đơn, in nhãn A5/A6/A7, tự động đối soát COD
+                                            </div>
+                                        </div>
+                                    </button>
+
+                                    <!-- Deplao Open API -->
+                                    <button
+                                        type="button"
+                                        onclick="openApiTokensModal()"
+                                        class="flex flex-col justify-between gap-2.5 p-3.5 rounded-xl bg-white border border-[#E6EAED] hover:border-[#FE9F43] hover:bg-[#FFF6EE]/40 text-left transition group"
+                                        title="Cấp API Key để Deplao kết nối chỉ đọc thông tin hàng hóa từ NKiot"
+                                    >
+                                        <div class="flex items-start justify-between gap-2 w-full">
+                                            <span
+                                                class="w-9 h-9 rounded-xl bg-violet-50 border border-violet-200 text-violet-700 flex items-center justify-center shrink-0"
+                                                aria-hidden="true"
+                                            >
+                                                <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
+                                            </span>
+                                            <span
+                                                class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-violet-50 text-violet-700 border border-violet-200"
+                                            >
+                                                API Chỉ đọc
+                                            </span>
+                                        </div>
+                                        <div>
+                                            <div class="text-[13px] font-bold text-[#092C4C]">
+                                                Kết nối Deplao (API Key)
+                                            </div>
+                                            <div class="text-[11.5px] text-[#646B72] mt-0.5 leading-snug">
+                                                Cấp API Key 1 chiều cho hệ thống ngoài đọc hàng hóa &amp; ảnh
+                                            </div>
+                                        </div>
+                                    </button>
+
+                                    <!-- SePay Bank -->
+                                    <button
+                                        type="button"
+                                        onclick="openBankSettingsFromModal()"
+                                        class="flex flex-col justify-between gap-2.5 p-3.5 rounded-xl bg-white border border-[#E6EAED] hover:border-[#FE9F43] hover:bg-[#FFF6EE]/40 text-left transition group"
+                                        title="Cấu hình đồng bộ giao dịch ngân hàng qua SePay"
+                                    >
+                                        <div class="flex items-start justify-between gap-2 w-full">
+                                            <span
+                                                class="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0"
+                                                aria-hidden="true"
+                                            >
+                                                <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M5 10v8m4-8v8m6-8v8m4-8v8M3 20h18M4 10l8-6 8 6"/></svg>
+                                            </span>
+                                            <span
+                                                id="set-badge-sepay"
+                                                class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#F7F7F7] text-[#646B72] border border-[#E6EAED]"
+                                            >
+                                                Ngân hàng
+                                            </span>
+                                        </div>
+                                        <div>
+                                            <div class="text-[13px] font-bold text-[#092C4C]">
+                                                Đồng bộ Ngân hàng (SePay)
+                                            </div>
+                                            <div class="text-[11.5px] text-[#646B72] mt-0.5 leading-snug">
+                                                Nhận biến động số dư tự động &amp; đối soát phiếu sổ quỹ
+                                            </div>
+                                        </div>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- TAB 4: HỆ THỐNG & DỮ LIỆU -->
+                            <div
+                                id="settings-tab-panel-system"
+                                class="settings-tab-panel hidden space-y-3"
+                            >
+                                <div class="text-[12px] text-[#646B72]">
+                                    Quản trị nhân sự, chi nhánh, bảo mật tài khoản và sao lưu dữ liệu dự phòng.
+                                </div>
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <button
                                         type="button"
                                         onclick="
-                                            document.getElementById('set-logo-file-input').click()
+                                            closeModalWithCheck('settings-modal');
+                                            openStaffModal();
                                         "
-                                        class="px-3 py-1.5 rounded-xl bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 font-semibold text-[11.5px] transition flex items-center space-x-1.5 whitespace-nowrap"
+                                        class="flex items-center gap-3 p-3.5 rounded-xl bg-white border border-[#E6EAED] hover:border-[#FE9F43] hover:bg-[#FFF6EE]/40 text-left transition"
                                     >
-                                        <svg
-                                            class="w-3.5 h-3.5 text-[#E04F16]"
-                                            fill="none"
-                                            stroke="currentColor"
-                                            viewBox="0 0 24 24"
-                                        >
-                                            <path
-                                                stroke-linecap="round"
-                                                stroke-linejoin="round"
-                                                stroke-width="2"
-                                                d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"
-                                            />
-                                        </svg>
-                                        <span>Tải ảnh từ máy</span>
+                                        <span class="w-9 h-9 rounded-xl bg-[#FFF6EE] border border-[#FED7AA] text-[#E04F16] flex items-center justify-center shrink-0" aria-hidden="true">
+                                            <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                                        </span>
+                                        <div class="min-w-0">
+                                            <div class="text-[12.5px] font-bold text-[#092C4C]">
+                                                Nhân viên &amp; Phân quyền
+                                            </div>
+                                            <div class="text-[11px] text-[#646B72] truncate">
+                                                Tài khoản, vai trò &amp; chi nhánh làm việc
+                                            </div>
+                                        </div>
                                     </button>
-                                    <input
-                                        id="set-logo-file-input"
-                                        type="file"
-                                        accept="image/*"
-                                        class="hidden"
-                                        onchange="handleLogoFileUpload(event)"
-                                    />
                                     <button
                                         type="button"
-                                        onclick="clearSettingsLogoImage()"
-                                        id="btn-clear-logo-img"
-                                        class="hidden text-rose-600 hover:text-rose-800 text-[11.5px] font-medium transition"
-                                        title="Xóa ảnh logo"
+                                        onclick="
+                                            closeModalWithCheck('settings-modal');
+                                            openBranchModal();
+                                        "
+                                        class="flex items-center gap-3 p-3.5 rounded-xl bg-white border border-[#E6EAED] hover:border-[#FE9F43] hover:bg-[#FFF6EE]/40 text-left transition"
                                     >
-                                        Xóa ảnh
+                                        <span class="w-9 h-9 rounded-xl bg-sky-50 border border-sky-200 text-sky-700 flex items-center justify-center shrink-0" aria-hidden="true">
+                                            <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
+                                        </span>
+                                        <div class="min-w-0">
+                                            <div class="text-[12.5px] font-bold text-[#092C4C]">
+                                                Thêm chi nhánh mới
+                                            </div>
+                                            <div class="text-[11px] text-[#646B72] truncate">
+                                                Mở rộng điểm bán &amp; kho hàng
+                                            </div>
+                                        </div>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onclick="
+                                            closeModalWithCheck('settings-modal');
+                                            openChangePasswordModal();
+                                        "
+                                        class="flex items-center gap-3 p-3.5 rounded-xl bg-white border border-[#E6EAED] hover:border-[#FE9F43] hover:bg-[#FFF6EE]/40 text-left transition"
+                                    >
+                                        <span class="w-9 h-9 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center shrink-0" aria-hidden="true">
+                                            <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+                                        </span>
+                                        <div class="min-w-0">
+                                            <div class="text-[12.5px] font-bold text-[#092C4C]">
+                                                Đổi mật khẩu tài khoản
+                                            </div>
+                                            <div class="text-[11px] text-[#646B72] truncate">
+                                                Cập nhật mật khẩu đăng nhập hiện tại
+                                            </div>
+                                        </div>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onclick="KVStore.exportJSON()"
+                                        class="flex items-center gap-3 p-3.5 rounded-xl bg-white border border-[#E6EAED] hover:border-[#FE9F43] hover:bg-[#FFF6EE]/40 text-left transition"
+                                    >
+                                        <span class="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0" aria-hidden="true">
+                                            <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+                                        </span>
+                                        <div class="min-w-0">
+                                            <div class="text-[12.5px] font-bold text-[#092C4C]">
+                                                Sao lưu dữ liệu (JSON)
+                                            </div>
+                                            <div class="text-[11px] text-[#646B72] truncate">
+                                                Tải bản sao dự phòng toàn bộ cửa hàng
+                                            </div>
+                                        </div>
                                     </button>
                                 </div>
-                                <input
-                                    id="set-logo-url"
-                                    type="text"
-                                    oninput="updateSettingsLogoPreview()"
-                                    placeholder="Hoặc dán URL ảnh (https://... hoặc data:...)"
-                                    class="mt-1.5 w-full border border-gray-200/85 rounded-xl px-2.5 py-1.5 text-[12px] bg-white focus:outline-none focus:border-[#FE9F43]"
-                                />
-                            </div>
-
-                            <!-- Brand Text -->
-                            <div>
-                                <label class="block text-[11.5px] font-semibold text-gray-700 mb-1"
-                                    >Tên thương hiệu bên cạnh logo</label
-                                >
-                                <input
-                                    id="set-logo-text"
-                                    type="text"
-                                    oninput="updateSettingsLogoPreview()"
-                                    placeholder="Ví dụ: NKiot, MyStore..."
-                                    class="w-full border border-gray-200/85 rounded-xl px-2.5 py-1.5 text-[12px] bg-white focus:outline-none focus:border-[#FE9F43]"
-                                />
-                                <p class="text-[11.5px] text-gray-500 mt-1">
-                                    Để trống nếu ảnh logo của bạn đã chứa sẵn tên thương hiệu.
-                                </p>
                             </div>
                         </div>
                     </div>
 
-                    <div>
-                        <label class="block font-medium text-gray-700 mb-1">Tên cửa hàng</label>
-                        <input
-                            id="set-store-name"
-                            type="text"
-                            class="w-full border border-gray-200/85 rounded-xl px-3 py-2 capitalize-input focus:outline-none"
-                        />
-                    </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                            <div class="flex items-center justify-between mb-1">
-                                <label class="block font-medium text-gray-700">Chi nhánh</label>
-                                <button
-                                    type="button"
-                                    onclick="openEditCurrentBranchFromSettings(event)"
-                                    class="text-[#E04F16] hover:underline text-[11px] font-semibold flex items-center space-x-0.5"
-                                    title="Chỉnh sửa thông tin chi nhánh hiện tại"
-                                >
-                                    <svg
-                                        class="w-3 h-3"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        viewBox="0 0 24 24"
-                                    >
-                                        <path
-                                            stroke-linecap="round"
-                                            stroke-linejoin="round"
-                                            stroke-width="2"
-                                            d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
-                                        />
-                                    </svg>
-                                    <span>Sửa</span>
-                                </button>
-                            </div>
-                            <input
-                                id="set-branch"
-                                type="text"
-                                class="w-full border border-gray-200/85 rounded-xl px-3 py-2 focus:outline-none"
-                            />
-                        </div>
-                        <div>
-                            <label class="block font-medium text-gray-700 mb-1"
-                                >Số điện thoại</label
-                            >
-                            <input
-                                id="set-phone"
-                                type="text"
-                                class="w-full border border-gray-200/85 rounded-xl px-3 py-2 focus:outline-none"
-                            />
-                        </div>
-                    </div>
-                    <div>
-                        <label class="block font-medium text-gray-700 mb-1">Hotline</label>
-                        <input
-                            id="set-hotline"
-                            type="text"
-                            class="w-full border border-gray-200/85 rounded-xl px-3 py-2 focus:outline-none"
-                        />
-                    </div>
-                    <div>
-                        <label class="block font-medium text-gray-700 mb-1">Địa chỉ</label>
-                        <input
-                            id="set-address"
-                            type="text"
-                            class="w-full border border-gray-200/85 rounded-xl px-3 py-2 capitalize-input focus:outline-none"
-                        />
-                    </div>
-                    <div>
-                        <label class="block font-medium text-gray-700 mb-1"
-                            >Domain link catalog gửi khách</label
-                        >
-                        <input
-                            id="set-catalog-base-url"
-                            type="text"
-                            placeholder="https://kalo.nshop.site"
-                            class="w-full border border-gray-200/85 rounded-xl px-3 py-2 focus:outline-none"
-                        />
-                        <p class="text-[11.5px] text-gray-500 mt-1">
-                            Chỉ dùng cho link catalog gửi khách. Để trống thì dùng domain đang mở
-                            app.
-                        </p>
-                    </div>
-                    <div class="p-3.5 bg-blue-50/70 border border-blue-200/70 rounded-xl space-y-2">
-                        <div class="font-bold text-[#E04F16] mb-1 text-[13.5px]">
-                            Tài khoản ngân hàng nhận VietQR Napas 24/7
-                        </div>
-                        <div class="grid grid-cols-2 gap-2.5">
-                            <div>
-                                <label class="block text-[11px] text-gray-600 mb-0.5"
-                                    >Mã ngân hàng (VCB, TCB, MB...)</label
-                                >
-                                <input
-                                    id="set-bank-code"
-                                    type="text"
-                                    class="w-full border border-gray-200/85 rounded-lg px-2.5 py-1.5 uppercase font-bold focus:outline-none"
-                                />
-                            </div>
-                            <div>
-                                <label class="block text-[11px] text-gray-600 mb-0.5"
-                                    >Tên ngân hàng</label
-                                >
-                                <input
-                                    id="set-bank-name"
-                                    type="text"
-                                    class="w-full border border-gray-200/85 rounded-lg px-2.5 py-1.5 focus:outline-none"
-                                />
-                            </div>
-                        </div>
-                        <div class="grid grid-cols-2 gap-2.5">
-                            <div>
-                                <label class="block text-[11px] text-gray-600 mb-0.5"
-                                    >Số tài khoản</label
-                                >
-                                <input
-                                    id="set-bank-account"
-                                    type="text"
-                                    class="w-full border border-gray-200/85 rounded-lg px-2.5 py-1.5 font-mono focus:outline-none"
-                                />
-                            </div>
-                            <div>
-                                <label class="block text-[11px] text-gray-600 mb-0.5"
-                                    >Tên chủ tài khoản</label
-                                >
-                                <input
-                                    id="set-bank-owner"
-                                    type="text"
-                                    class="w-full border border-gray-200/85 rounded-lg px-2.5 py-1.5 uppercase focus:outline-none"
-                                />
-                            </div>
-                        </div>
-                    </div>
-                    <div class="pt-3 border-t border-gray-100/80">
-                        <div
-                            class="text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-2"
-                        >
-                            Công cụ & Kết nối mở rộng
-                        </div>
-                        <div class="grid grid-cols-2 gap-2">
+                    <!-- Unified Sticky Footer -->
+                    <div
+                        class="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-[#E6EAED] bg-white flex-shrink-0"
+                    >
+                        <span class="text-[11.5px] text-[#646B72]">
+                            Thay đổi ở Cửa hàng &amp; VietQR được áp dụng khi bấm <strong>Lưu thay đổi</strong>.
+                        </span>
+                        <div class="flex items-center gap-2 ml-auto">
                             <button
                                 type="button"
-                                onclick="openBillCustomModal()"
-                                class="flex items-center space-x-2.5 p-2.5 rounded-xl border border-gray-200/90 hover:border-[#FE9F43] hover:bg-[#FFF6EE] text-left transition group"
+                                onclick="closeModalWithCheck('settings-modal')"
+                                class="glass-btn-secondary px-4 py-2 text-[#212B36] hover:text-[#092C4C] rounded-xl font-medium text-[13px] transition"
                             >
-                                <span
-                                    class="size-8 rounded-lg bg-blue-50 text-[#E04F16] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform"
-                                    aria-hidden="true"
-                                >
-                                    <svg
-                                        class="size-4"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        stroke-width="2"
-                                        viewBox="0 0 24 24"
-                                    >
-                                        <path
-                                            stroke-linecap="round"
-                                            stroke-linejoin="round"
-                                            d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2m-12-4h12v8H6v-8z"
-                                        />
-                                    </svg>
-                                </span>
-                                <div class="min-w-0">
-                                    <div class="text-[12px] font-bold text-gray-800 leading-tight">
-                                        Mẫu in hóa đơn
-                                    </div>
-                                    <div class="text-[10.5px] text-gray-500 truncate mt-0.5">
-                                        K80, K58, A4, A5, VietQR
-                                    </div>
-                                </div>
+                                Đóng
                             </button>
                             <button
-                                type="button"
-                                onclick="openApiTokensModal()"
-                                class="flex items-center space-x-2.5 p-2.5 rounded-xl border border-gray-200/90 hover:border-[#FE9F43] hover:bg-[#FFF6EE] text-left transition group"
-                                title="Cấp API Key để Deplao kết nối chỉ đọc thông tin hàng hóa từ NKiot"
+                                type="submit"
+                                class="glass-btn-primary px-5 py-2 text-white rounded-xl font-bold text-[13px] transition"
                             >
-                                <span
-                                    class="size-8 rounded-lg bg-violet-50 text-violet-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform"
-                                    aria-hidden="true"
-                                >
-                                    <svg
-                                        class="size-4"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        stroke-width="2"
-                                        viewBox="0 0 24 24"
-                                    >
-                                        <path
-                                            stroke-linecap="round"
-                                            stroke-linejoin="round"
-                                            d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"
-                                        />
-                                    </svg>
-                                </span>
-                                <div class="min-w-0">
-                                    <div class="text-[12px] font-bold text-gray-800 leading-tight">
-                                        Kết nối Deplao (API Key)
-                                    </div>
-                                    <div class="text-[10.5px] text-gray-500 truncate mt-0.5">
-                                        Cấp API Key lấy hàng hóa
-                                    </div>
-                                </div>
-                            </button>
-                            <button
-                                type="button"
-                                onclick="openVtpConfigModal()"
-                                class="flex items-center space-x-2.5 p-2.5 rounded-xl border border-gray-200/90 hover:border-[#FE9F43] hover:bg-[#FFF6EE] text-left transition group"
-                                title="Cấu hình tài khoản Viettel Post để bán giao hàng"
-                            >
-                                <span
-                                    class="size-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform"
-                                    aria-hidden="true"
-                                >
-                                    <svg
-                                        class="size-4"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        stroke-width="2"
-                                        viewBox="0 0 24 24"
-                                    >
-                                        <path
-                                            stroke-linecap="round"
-                                            stroke-linejoin="round"
-                                            d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a1 1 0 001 1h1M5 17a2 2 0 104 0m-4 0a2 2 0 114 0m6 0a2 2 0 104 0m-4 0a2 2 0 114 0"
-                                        />
-                                    </svg>
-                                </span>
-                                <div class="min-w-0">
-                                    <div class="text-[12px] font-bold text-gray-800 leading-tight">
-                                        Kết nối Viettel Post
-                                    </div>
-                                    <div class="text-[10.5px] text-gray-500 truncate mt-0.5">
-                                        Bán giao hàng
-                                    </div>
-                                </div>
-                            </button>
-                            <button
-                                type="button"
-                                onclick="KVStore.exportJSON()"
-                                class="flex items-center space-x-2.5 p-2.5 rounded-xl border border-gray-200/90 hover:border-[#FE9F43] hover:bg-[#FFF6EE] text-left transition group"
-                            >
-                                <span
-                                    class="size-8 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform"
-                                    aria-hidden="true"
-                                >
-                                    <svg
-                                        class="size-4"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        stroke-width="2"
-                                        viewBox="0 0 24 24"
-                                    >
-                                        <path
-                                            stroke-linecap="round"
-                                            stroke-linejoin="round"
-                                            d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
-                                        />
-                                    </svg>
-                                </span>
-                                <div class="min-w-0">
-                                    <div class="text-[12px] font-bold text-gray-800 leading-tight">
-                                        Sao lưu dữ liệu
-                                    </div>
-                                    <div class="text-[10.5px] text-gray-500 truncate mt-0.5">
-                                        Tải file JSON dự phòng
-                                    </div>
-                                </div>
+                                Lưu thay đổi
                             </button>
                         </div>
-                    </div>
-                    <div class="flex justify-end space-x-2.5 pt-3">
-                        <button
-                            type="button"
-                            onclick="
-                                closeModalWithCheck('settings-modal')
-                            "
-                            class="glass-btn-secondary px-4.5 py-2 text-gray-700 hover:text-gray-900 rounded-xl font-medium text-[13px] transition"
-                        >
-                            Hủy
-                        </button>
-                        <button
-                            type="submit"
-                            class="glass-btn-primary px-5 py-2 text-white rounded-xl font-bold text-[13px] transition"
-                        >
-                            Lưu thay đổi
-                        </button>
                     </div>
                 </form>
             </div>
@@ -13296,21 +13689,36 @@
         <!-- 8. CATEGORY MODAL (2-LEVEL PARENT & CHILD) -->
         <div
             id="category-modal"
-            class="kv-modal hidden fixed inset-0 bg-black/40 backdrop-blur-md z-[140] flex items-center justify-center p-4"
+            class="kv-modal hidden fixed inset-0 bg-black/45 backdrop-blur-md z-[140] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="category-modal-title"
         >
             <div
-                class="bg-white/95 backdrop-blur-2xl rounded-2xl shadow-2xl max-w-md w-full p-5 sm:p-6 border border-white/80"
+                class="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-[#E6EAED] overflow-hidden flex flex-col"
             >
                 <div
-                    class="flex justify-between items-center mb-3 border-b border-gray-100/80 pb-2.5"
+                    class="flex justify-between items-center px-5 py-3.5 border-b border-[#E6EAED] bg-white"
                 >
-                    <h2 class="font-bold text-[17px] text-gray-900 tracking-tight">
-                        Thêm mới nhóm hàng
-                    </h2>
+                    <div class="flex items-center gap-2.5">
+                        <span
+                            class="w-8 h-8 rounded-xl bg-[#FFF6EE] border border-[#FED7AA] text-[#E04F16] flex items-center justify-center shrink-0"
+                            aria-hidden="true"
+                        >
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"/></svg>
+                        </span>
+                        <h2
+                            id="category-modal-title"
+                            class="font-bold text-[16px] text-[#092C4C] tracking-tight"
+                        >
+                            Thêm mới nhóm hàng
+                        </h2>
+                    </div>
                     <button
                         type="button"
                         onclick="closeModalWithCheck('category-modal')"
-                        class="w-8 h-8 rounded-full bg-gray-100/80 hover:bg-gray-200/80 text-gray-500 hover:text-gray-800 flex items-center justify-center font-bold text-sm transition"
+                        aria-label="Đóng"
+                        class="w-8 h-8 rounded-full bg-[#F7F7F7] hover:bg-[#E6EAED] text-[#646B72] hover:text-[#092C4C] flex items-center justify-center transition"
                     >
                         <svg
                             class="w-4 h-4"
@@ -13323,9 +13731,9 @@
                         </svg>
                     </button>
                 </div>
-                <form onsubmit="saveCategoryFromModal(event)" class="space-y-3.5 text-[13px]">
+                <form onsubmit="saveCategoryFromModal(event)" class="p-5 space-y-3.5 text-[13px]">
                     <div>
-                        <label class="block font-medium text-gray-700 mb-1"
+                        <label class="block font-semibold text-[#212B36] mb-1"
                             >Tên nhóm hàng (*)</label
                         >
                         <input
@@ -13333,28 +13741,28 @@
                             type="text"
                             required
                             placeholder="VD: Đồng hồ thể thao, Cáp sạc..."
-                            class="w-full border border-gray-200/85 rounded-xl px-3 py-2 focus:border-[#FE9F43] focus:outline-none shadow-xs"
+                            class="w-full border border-[#E6EAED] rounded-xl px-3 py-2 focus:border-[#FE9F43] focus:outline-none"
                         />
                     </div>
                     <div>
-                        <label class="block font-medium text-gray-700 mb-1">Nhóm cha (Cấp 1)</label>
+                        <label class="block font-semibold text-[#212B36] mb-1">Nhóm cha (Cấp 1)</label>
                         <select
                             id="cat-parent-select"
-                            class="w-full border border-gray-200/85 rounded-xl px-3 py-2 focus:border-[#FE9F43] focus:outline-none shadow-xs"
+                            class="w-full border border-[#E6EAED] rounded-xl px-3 py-2 focus:border-[#FE9F43] focus:outline-none bg-white"
                         >
                             <option value="">-- Là nhóm gốc (Không có nhóm cha) --</option>
                         </select>
-                        <div class="text-[11.5px] text-gray-500 mt-1">
+                        <div class="text-[11.5px] text-[#646B72] mt-1">
                             Chọn nhóm cha nếu đây là nhóm hàng con (Cấp 2)
                         </div>
                     </div>
-                    <div class="flex justify-end space-x-2.5 pt-4 border-t border-gray-100/80">
+                    <div class="flex justify-end space-x-2.5 pt-4 border-t border-[#E6EAED]">
                         <button
                             type="button"
                             onclick="
                                 closeModalWithCheck('category-modal')
                             "
-                            class="glass-btn-secondary px-4.5 py-2 text-gray-700 hover:text-gray-900 rounded-xl font-medium text-[13px] transition"
+                            class="glass-btn-secondary px-4.5 py-2 text-[#212B36] hover:text-[#092C4C] rounded-xl font-medium text-[13px] transition"
                         >
                             Hủy
                         </button>
@@ -13372,24 +13780,36 @@
         <!-- 9. BRANCH MODAL -->
         <div
             id="branch-modal"
-            class="kv-modal hidden fixed inset-0 bg-black/40 backdrop-blur-md z-[140] flex items-center justify-center p-4"
+            class="kv-modal hidden fixed inset-0 bg-black/45 backdrop-blur-md z-[140] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="branch-modal-title"
         >
             <div
-                class="bg-white/95 backdrop-blur-2xl rounded-2xl shadow-2xl max-w-md w-full p-5 sm:p-6 border border-white/80"
+                class="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-[#E6EAED] overflow-hidden flex flex-col"
             >
                 <div
-                    class="flex justify-between items-center mb-3 border-b border-gray-100/80 pb-2.5"
+                    class="flex justify-between items-center px-5 py-3.5 border-b border-[#E6EAED] bg-white"
                 >
-                    <h2
-                        id="branch-modal-title"
-                        class="font-bold text-[17px] text-gray-900 tracking-tight"
-                    >
-                        Thêm mới chi nhánh
-                    </h2>
+                    <div class="flex items-center gap-2.5">
+                        <span
+                            class="w-8 h-8 rounded-xl bg-sky-50 border border-sky-200 text-sky-700 flex items-center justify-center shrink-0"
+                            aria-hidden="true"
+                        >
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
+                        </span>
+                        <h2
+                            id="branch-modal-title"
+                            class="font-bold text-[16px] text-[#092C4C] tracking-tight"
+                        >
+                            Thêm mới chi nhánh
+                        </h2>
+                    </div>
                     <button
                         type="button"
                         onclick="closeBranchModal()"
-                        class="w-8 h-8 rounded-full bg-gray-100/80 hover:bg-gray-200/80 text-gray-500 hover:text-gray-800 flex items-center justify-center font-bold text-sm transition"
+                        aria-label="Đóng"
+                        class="w-8 h-8 rounded-full bg-[#F7F7F7] hover:bg-[#E6EAED] text-[#646B72] hover:text-[#092C4C] flex items-center justify-center transition"
                     >
                         <svg
                             class="w-4 h-4"
@@ -13402,7 +13822,7 @@
                         </svg>
                     </button>
                 </div>
-                <form onsubmit="saveBranchFromModal(event)" class="space-y-3.5 text-[13px]">
+                <form onsubmit="saveBranchFromModal(event)" class="p-5 space-y-3.5 text-[13px]">
                     <input type="hidden" id="branch-edit-id" value="" />
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
@@ -14774,21 +15194,24 @@
         <!-- ========================================== -->
         <div
             id="staff-modal"
-            class="kv-modal hidden fixed inset-0 bg-black/40 backdrop-blur-md z-[120] flex items-center justify-center p-4"
+            class="kv-modal hidden fixed inset-0 bg-black/45 backdrop-blur-md z-[120] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="staff-modal-title"
         >
             <div
-                class="bg-white/95 backdrop-blur-2xl rounded-2xl shadow-2xl max-w-4xl w-full p-4 sm:p-6 flex flex-col border border-white/80 max-h-[92vh]"
+                class="bg-white rounded-2xl shadow-2xl max-w-4xl w-full p-4 sm:p-6 flex flex-col border border-[#E6EAED] max-h-[92vh]"
             >
                 <div
-                    class="flex justify-between items-center mb-3 border-b border-gray-100/80 pb-2.5 flex-shrink-0"
+                    class="flex justify-between items-center mb-3.5 border-b border-[#E6EAED] pb-3 flex-shrink-0"
                 >
-                    <div class="flex items-center space-x-2.5">
+                    <div class="flex items-center space-x-3">
                         <div
-                            class="w-8 h-8 rounded-xl bg-blue-500/15 text-[#E04F16] flex items-center justify-center font-bold text-base shadow-xs flex-shrink-0"
+                            class="w-9 h-9 rounded-xl bg-[#FFF6EE] border border-[#FED7AA] text-[#E04F16] flex items-center justify-center flex-shrink-0"
                             aria-hidden="true"
                         >
                             <svg
-                                class="w-4 h-4"
+                                class="w-4.5 h-4.5"
                                 fill="none"
                                 stroke="currentColor"
                                 stroke-width="2"
@@ -14802,11 +15225,14 @@
                             </svg>
                         </div>
                         <div>
-                            <h2 class="font-bold text-[16.5px] text-gray-900 tracking-tight">
-                                Quản lý Nhân viên
+                            <h2
+                                id="staff-modal-title"
+                                class="font-bold text-[16px] text-[#092C4C] tracking-tight"
+                            >
+                                Quản lý Nhân viên &amp; Phân quyền
                             </h2>
-                            <div class="text-[11.5px] text-gray-500">
-                                Phân quyền và chi nhánh làm việc
+                            <div class="text-[12px] text-[#646B72]">
+                                Quản lý tài khoản, vai trò và chi nhánh làm việc
                             </div>
                         </div>
                     </div>
@@ -15293,19 +15719,28 @@
         <!-- ========================================== -->
         <div
             id="change-password-modal"
-            class="kv-modal hidden fixed inset-0 bg-black/40 backdrop-blur-md z-[130] flex items-center justify-center p-4"
+            class="kv-modal hidden fixed inset-0 bg-black/45 backdrop-blur-md z-[130] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="change-password-modal-title"
         >
             <div
-                class="bg-white/95 backdrop-blur-2xl rounded-2xl shadow-2xl max-w-sm w-full p-5 flex flex-col border border-white/80"
+                class="bg-white rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden flex flex-col border border-[#E6EAED]"
             >
-                <div class="flex justify-between items-center mb-3 border-b border-gray-100 pb-2">
-                    <h2 class="font-bold text-[16px] text-gray-900">Đổi mật khẩu tài khoản</h2>
+                <div class="flex justify-between items-center px-5 py-3.5 border-b border-[#E6EAED] bg-white">
+                    <div class="flex items-center gap-2.5">
+                        <span class="w-8 h-8 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center shrink-0" aria-hidden="true">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+                        </span>
+                        <h2 id="change-password-modal-title" class="font-bold text-[15.5px] text-[#092C4C]">Đổi mật khẩu tài khoản</h2>
+                    </div>
                     <button
                         type="button"
                         onclick="
                             closeModalWithCheck('change-password-modal')
                         "
-                        class="w-7 h-7 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center font-bold text-xs"
+                        aria-label="Đóng"
+                        class="w-8 h-8 rounded-full bg-[#F7F7F7] hover:bg-[#E6EAED] text-[#646B72] hover:text-[#092C4C] flex items-center justify-center transition"
                     >
                         <svg
                             class="w-4 h-4"
@@ -15318,7 +15753,7 @@
                         </svg>
                     </button>
                 </div>
-                <form onsubmit="handleChangePasswordSubmit(event)" class="space-y-3 text-[12.5px]">
+                <form onsubmit="handleChangePasswordSubmit(event)" class="p-5 space-y-3 text-[12.5px]">
                     <div>
                         <label class="block font-bold text-gray-700 mb-1">Mật khẩu hiện tại</label>
                         <input
@@ -16023,30 +16458,32 @@
         <!-- Modal Kết nối Deplao & Cấp API Key Hàng Hóa (Chỉ đọc 1 chiều: Deplao -> NKiot) -->
         <div
             id="api-tokens-modal"
-            class="kv-modal hidden fixed inset-0 bg-black/40 backdrop-blur-md z-[150] flex items-center justify-center p-3 sm:p-5"
+            class="kv-modal hidden fixed inset-0 bg-black/45 backdrop-blur-md z-[150] flex items-center justify-center p-3 sm:p-5"
             role="dialog"
             aria-modal="true"
             aria-labelledby="api-tokens-modal-title"
         >
             <div
-                class="bg-white rounded-2xl w-full max-w-4xl max-h-[92vh] overflow-hidden flex flex-col shadow-2xl border border-gray-200/80"
+                class="bg-white rounded-2xl w-full max-w-4xl max-h-[92vh] overflow-hidden flex flex-col shadow-2xl border border-[#E6EAED]"
             >
                 <div
-                    class="flex items-center justify-between gap-3 px-4 py-3 border-b border-gray-100/90 flex-shrink-0"
+                    class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[#E6EAED] bg-white flex-shrink-0"
                 >
-                    <div class="flex items-center gap-2.5 min-w-0">
+                    <div class="flex items-center gap-3 min-w-0">
                         <span
-                            class="w-8 h-8 rounded-lg bg-purple-50 text-purple-700 flex items-center justify-center font-bold text-sm flex-shrink-0"
-                            >🔑</span
+                            class="w-9 h-9 rounded-xl bg-violet-50 border border-violet-200 text-violet-700 flex items-center justify-center flex-shrink-0"
+                            aria-hidden="true"
                         >
+                            <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
+                        </span>
                         <div class="min-w-0">
                             <h3
                                 id="api-tokens-modal-title"
-                                class="font-bold text-[15.5px] sm:text-[16px] text-gray-900 truncate"
+                                class="font-bold text-[16px] text-[#092C4C] tracking-tight truncate"
                             >
                                 Kết nối Deplao &amp; Cấp API Key Hàng Hóa
                             </h3>
-                            <p class="text-[11px] text-gray-500 truncate">
+                            <p class="text-[12px] text-[#646B72] truncate">
                                 Kết nối 1 chiều (Deplao → NKiot): Deplao dùng API Key để đọc thông
                                 tin &amp; hình ảnh hàng hóa từ NKiot
                             </p>
@@ -16055,31 +16492,31 @@
                     <button
                         type="button"
                         onclick="closeApiTokensModal()"
-                        class="w-7 h-7 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-600 flex items-center justify-center text-sm font-bold transition cursor-pointer"
+                        class="w-8 h-8 rounded-full bg-[#F7F7F7] hover:bg-[#E6EAED] text-[#646B72] hover:text-[#092C4C] flex items-center justify-center transition cursor-pointer shrink-0"
                         aria-label="Đóng"
                     >
-                        ✕
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
                     </button>
                 </div>
-                <div class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-4">
+                <div class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[#F9FAFB]/60 space-y-4">
                     <!-- 1-Way Connection Overview & Base URL -->
                     <div
-                        class="bg-blue-50/60 p-3.5 sm:p-4 rounded-xl border border-blue-100 space-y-3"
+                        class="bg-white p-4 rounded-xl border border-[#E6EAED] space-y-3"
                     >
                         <div
                             class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
                         >
                             <div>
                                 <div class="flex items-center gap-2 flex-wrap">
-                                    <span class="font-bold text-[13px] text-blue-950"
+                                    <span class="font-bold text-[13.5px] text-[#092C4C]"
                                         >Thông số kết nối nhập vào Deplao</span
                                     >
                                     <span
-                                        class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10.5px]"
+                                        class="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold text-[10.5px]"
                                         >Chỉ đọc 1 chiều · An toàn</span
                                     >
                                 </div>
-                                <div class="text-[11.5px] text-blue-900/80 mt-0.5">
+                                <div class="text-[12px] text-[#646B72] mt-0.5">
                                     Deplao kết nối vào NKiot qua <strong>Địa chỉ NKiot</strong> và
                                     <strong>API Key</strong> bên dưới để lấy danh sách hàng hóa,
                                     máy/IMEI và hình ảnh thực tế. NKiot hoàn toàn không can thiệp
@@ -16089,17 +16526,17 @@
                             <button
                                 type="button"
                                 onclick="toggleCreateTokenForm(true)"
-                                class="glass-btn-primary px-3.5 py-1.5 rounded-xl text-white font-bold text-[12px] flex items-center gap-1.5 self-start sm:self-auto shrink-0"
+                                class="glass-btn-primary px-3.5 py-2 rounded-xl text-white font-bold text-[12.5px] flex items-center gap-1.5 self-start sm:self-auto shrink-0"
                             >
                                 + Tạo API Key mới
                             </button>
                         </div>
                         <div
-                            class="flex flex-col sm:flex-row sm:items-center gap-2 pt-2 border-t border-blue-200/60"
+                            class="flex flex-col sm:flex-row sm:items-center gap-2 pt-3 border-t border-[#E6EAED]"
                         >
                             <label
                                 for="api-connection-base-url"
-                                class="text-[11.5px] font-bold text-blue-950 whitespace-nowrap"
+                                class="text-[12px] font-semibold text-[#092C4C] whitespace-nowrap"
                                 >1. Địa chỉ NKiot (Base URL):</label
                             >
                             <div class="flex items-center gap-2 flex-1 min-w-0">
@@ -16107,13 +16544,13 @@
                                     id="api-connection-base-url"
                                     type="text"
                                     readonly
-                                    class="flex-1 bg-white border border-blue-200 rounded-lg px-2.5 py-1 text-[12px] font-mono text-gray-800 select-all"
+                                    class="flex-1 bg-[#F9FAFB] border border-[#E6EAED] rounded-xl px-3 py-1.5 text-[12px] font-mono text-[#212B36] select-all"
                                     placeholder="https://pos.ten-cua-hang.vn"
                                 />
                                 <button
                                     type="button"
                                     onclick="copyApiBaseUrl()"
-                                    class="px-3 py-1 rounded-lg bg-white hover:bg-blue-600 text-[#E04F16] hover:text-white border border-blue-200 font-semibold text-[11.5px] transition whitespace-nowrap"
+                                    class="px-3 py-1.5 rounded-xl bg-white hover:bg-[#FFF6EE] text-[#E04F16] border border-[#FED7AA] font-semibold text-[12px] transition whitespace-nowrap"
                                 >
                                     Sao chép Địa chỉ
                                 </button>
@@ -16123,12 +16560,12 @@
 
                     <div
                         id="create-token-form-card"
-                        class="hidden p-4 rounded-xl border border-blue-200 bg-white shadow-xs space-y-3"
+                        class="hidden p-4 rounded-xl border border-[#FED7AA] bg-white shadow-xs space-y-3"
                     >
                         <div
-                            class="flex items-center justify-between border-b border-gray-100 pb-2"
+                            class="flex items-center justify-between border-b border-[#E6EAED] pb-2"
                         >
-                            <span class="font-bold text-[13px] text-gray-900"
+                            <span class="font-bold text-[13.5px] text-[#092C4C]"
                                 >Thiết lập API Key mới cho Deplao</span
                             >
                             <button
@@ -16225,9 +16662,9 @@
                         class="hidden p-4 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 space-y-2"
                     >
                         <div
-                            class="flex items-center gap-1.5 font-bold text-[13px] text-emerald-800"
+                            class="flex items-center gap-2 font-bold text-[13px] text-emerald-800"
                         >
-                            <span>✅</span>
+                            <svg class="w-4 h-4 text-emerald-600 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
                             <span
                                 >Tạo API Key thành công! Hãy sao chép và dán vào Deplao ngay bây
                                 giờ</span
@@ -16243,23 +16680,23 @@
                                 id="new-token-raw-value"
                                 type="text"
                                 readonly
-                                class="flex-1 bg-white border border-emerald-300 rounded-lg px-2.5 py-1.5 text-[12.5px] font-mono text-gray-900 select-all"
+                                class="flex-1 bg-white border border-emerald-300 rounded-xl px-2.5 py-1.5 text-[12.5px] font-mono text-gray-900 select-all"
                             />
                             <button
                                 type="button"
                                 onclick="copyRawTokenValue()"
-                                class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[12px] transition shadow-xs"
+                                class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[12px] transition shadow-xs"
                             >
                                 Sao chép API Key
                             </button>
                         </div>
                     </div>
                     <!-- Token list table -->
-                    <div class="overflow-x-auto border border-gray-200/80 rounded-xl">
+                    <div class="overflow-x-auto bg-white border border-[#E6EAED] rounded-xl">
                         <table class="w-full text-left border-collapse text-[12.5px]">
                             <thead>
                                 <tr
-                                    class="border-b border-gray-200/80 bg-gray-50/80 text-gray-600 font-semibold"
+                                    class="border-b border-[#E6EAED] bg-[#F9FAFB] text-[#646B72] font-semibold"
                                 >
                                     <th class="py-2.5 px-3">Tên kết nối</th>
                                     <th class="py-2.5 px-3">Mã API Key</th>
@@ -16276,60 +16713,60 @@
 
                     <!-- Step-by-Step Deplao Connection Guide -->
                     <div
-                        class="p-3.5 bg-gray-50/80 border border-gray-200/70 rounded-xl text-[12px] text-gray-700 space-y-2"
+                        class="p-4 bg-white border border-[#E6EAED] rounded-xl text-[12px] text-[#212B36] space-y-2.5"
                     >
-                        <div class="font-bold text-gray-900 flex items-center gap-1.5">
-                            <span>📖</span>
+                        <div class="font-bold text-[#092C4C] flex items-center gap-2">
+                            <svg class="w-4 h-4 text-[#E04F16] shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/></svg>
                             <span>Quy trình kết nối từ Deplao vào NKiot (3 bước)</span>
                         </div>
-                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11.5px]">
-                            <div class="bg-white border border-gray-200/80 rounded-lg p-2.5">
-                                <div class="font-bold text-gray-900 mb-0.5">
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11.5px]">
+                            <div class="bg-[#F9FAFB] border border-[#E6EAED] rounded-xl p-3">
+                                <div class="font-bold text-[#092C4C] mb-0.5">
                                     Bước 1: Tạo API Key trên NKiot
                                 </div>
-                                <div class="text-gray-600">
+                                <div class="text-[#646B72]">
                                     Sao chép <strong>Địa chỉ NKiot</strong> ở trên và bấm
                                     <strong>+ Tạo API Key mới</strong>, chọn một, nhiều hoặc tất cả chi nhánh cần đồng bộ.
                                 </div>
                             </div>
-                            <div class="bg-white border border-gray-200/80 rounded-lg p-2.5">
-                                <div class="font-bold text-gray-900 mb-0.5">
+                            <div class="bg-[#F9FAFB] border border-[#E6EAED] rounded-xl p-3">
+                                <div class="font-bold text-[#092C4C] mb-0.5">
                                     Bước 2: Nhập vào Deplao
                                 </div>
-                                <div class="text-gray-600">
+                                <div class="text-[#646B72]">
                                     Trên Deplao, mở cài đặt ứng dụng
                                     <strong>Kho hàng NKiot</strong>, dán
                                     <strong>Địa chỉ NKiot</strong> và
                                     <strong>API Key (nk_live_...)</strong> rồi lưu lại.
                                 </div>
                             </div>
-                            <div class="bg-white border border-gray-200/80 rounded-lg p-2.5">
-                                <div class="font-bold text-gray-900 mb-0.5">
+                            <div class="bg-[#F9FAFB] border border-[#E6EAED] rounded-xl p-3">
+                                <div class="font-bold text-[#092C4C] mb-0.5">
                                     Bước 3: Tra cứu hàng hóa từ Deplao
                                 </div>
-                                <div class="text-gray-600">
+                                <div class="text-[#646B72]">
                                     Deplao tự động gọi API chỉ đọc của NKiot để lấy thông tin sản
                                     phẩm, giá bán, tồn kho và ảnh máy.
                                 </div>
                             </div>
                         </div>
                         <div
-                            class="font-mono text-[11px] bg-white border border-gray-200 rounded-lg p-2 text-slate-800 space-y-1"
+                            class="font-mono text-[11px] bg-[#F9FAFB] border border-[#E6EAED] rounded-xl p-2.5 text-[#212B36] space-y-1"
                         >
                             <div>
                                 <strong>1. Danh sách hàng hóa:</strong>
-                                <span class="text-blue-700"
+                                <span class="text-[#092C4C]"
                                     >GET /api/v1/open/products?in_stock=true</span
                                 >
                                 (Header: <code>Authorization: Bearer nk_live_...</code>)
                             </div>
                             <div>
                                 <strong>2. Chi tiết &amp; máy/IMEI:</strong>
-                                <span class="text-blue-700">GET /api/v1/open/products/:code</span>
+                                <span class="text-[#092C4C]">GET /api/v1/open/products/:code</span>
                             </div>
                             <div>
                                 <strong>3. Hình ảnh hàng hóa:</strong>
-                                <span class="text-blue-700">GET /api/v1/open/media/:id</span>
+                                <span class="text-[#092C4C]">GET /api/v1/open/media/:id</span>
                             </div>
                             <div><strong>4. Chi nhánh được phép đọc:</strong> GET /api/v1/open/branches</div>
                         </div>
@@ -16341,96 +16778,528 @@
         <!-- Modal Cấu hình Viettel Post -->
         <div
             id="vtp-config-modal"
-            class="kv-modal hidden fixed inset-0 bg-black/40 backdrop-blur-md z-[170] flex items-center justify-center p-4"
+            class="kv-modal hidden fixed inset-0 bg-black/45 backdrop-blur-md z-[170] flex items-center justify-center p-3 sm:p-4"
             role="dialog"
             aria-modal="true"
             aria-labelledby="vtp-config-modal-title"
         >
             <div
-                class="bg-white/95 backdrop-blur-2xl rounded-2xl shadow-2xl max-w-lg w-full p-5 sm:p-6 border border-white/80 max-h-[90vh] overflow-y-auto"
+                class="bg-white rounded-2xl shadow-2xl max-w-xl w-full border border-[#E6EAED] max-h-[92vh] overflow-hidden flex flex-col"
             >
+                <!-- Unified Header -->
                 <div
-                    class="flex justify-between items-center mb-3 border-b border-gray-100/80 pb-2.5"
+                    class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[#E6EAED] bg-white flex-shrink-0"
                 >
-                    <div>
-                        <h2 id="vtp-config-modal-title" class="font-bold text-[16px] text-gray-900">
-                            Kết nối Viettel Post
-                        </h2>
-                        <p class="text-[12px] text-gray-500">
-                            Cấu hình tài khoản để bán giao hàng. Thông tin đăng nhập được mã hóa.
-                        </p>
+                    <div class="flex items-center gap-3 min-w-0">
+                        <span
+                            class="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0"
+                            aria-hidden="true"
+                        >
+                            <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a1 1 0 001 1h1M5 17a2 2 0 104 0m-4 0a2 2 0 114 0m6 0a2 2 0 104 0m-4 0a2 2 0 114 0"/></svg>
+                        </span>
+                        <div class="min-w-0">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <h2
+                                    id="vtp-config-modal-title"
+                                    class="font-bold text-[16px] text-[#092C4C] tracking-tight"
+                                >
+                                    Kết nối Viettel Post
+                                </h2>
+                                <span
+                                    id="vtp-config-badge"
+                                    class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#F7F7F7] text-[#646B72] border border-[#E6EAED]"
+                                >
+                                    Chưa cấu hình
+                                </span>
+                            </div>
+                            <p class="text-[12px] text-[#646B72] truncate">
+                                Tạo vận đơn, in nhãn và đối soát COD tự động. Mật khẩu/secret được mã hóa phía máy chủ.
+                            </p>
+                        </div>
                     </div>
                     <button
                         type="button"
                         onclick="
                             closeModalWithCheck('vtp-config-modal')
                         "
-                        class="w-8 h-8 rounded-full bg-gray-100/80 hover:bg-gray-200/80 text-gray-500 flex items-center justify-center font-bold text-sm"
+                        class="w-8 h-8 rounded-full bg-[#F7F7F7] hover:bg-[#E6EAED] text-[#646B72] hover:text-[#092C4C] flex items-center justify-center transition shrink-0"
                         aria-label="Đóng"
                     >
-                        ×
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
                     </button>
                 </div>
+
                 <form
                     id="vtp-config-form"
                     onsubmit="saveVtpConfig(event)"
-                    class="space-y-3 text-[13px]"
+                    class="flex-1 min-h-0 flex flex-col overflow-hidden text-[13px]"
                 >
-                    <label class="block">
-                        <span class="font-medium text-gray-700">Địa chỉ API (Base URL)</span>
-                        <input
-                            id="vtp-base-url"
-                            type="text"
-                            placeholder="https://partnerdev.viettelpost.vn"
-                            class="mt-1 w-full border border-gray-200 rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
-                        />
-                    </label>
-                    <label class="block">
-                        <span class="font-medium text-gray-700">Tài khoản (số điện thoại)</span>
-                        <input
-                            id="vtp-username"
-                            type="text"
-                            placeholder="Số điện thoại đăng nhập"
-                            class="mt-1 w-full border border-gray-200 rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
-                        />
-                    </label>
-                    <label class="block">
-                        <span class="font-medium text-gray-700">Mật khẩu</span>
-                        <input
-                            id="vtp-password"
-                            type="password"
-                            autocomplete="new-password"
-                            placeholder="Để trống nếu không đổi"
-                            class="mt-1 w-full border border-gray-200 rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
-                        />
-                    </label>
-                    <label class="block">
-                        <span class="font-medium text-gray-700">Secret webhook</span>
-                        <input
-                            id="vtp-webhook-secret"
-                            type="password"
-                            autocomplete="new-password"
-                            placeholder="Secret xác thực callback Viettel Post"
-                            class="mt-1 w-full border border-gray-200 rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
-                        />
-                    </label>
-                    <div id="vtp-config-status" class="text-[12px] text-gray-500"></div>
-                    <div class="flex justify-end gap-2 pt-2 border-t border-gray-100">
+                    <div class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[#F9FAFB]/60 space-y-4">
+                        <!-- Card 1: Account & Endpoint -->
+                        <div class="p-4 bg-white border border-[#E6EAED] rounded-xl space-y-3">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <span class="font-bold text-[#092C4C] text-[13.5px]">1. Tài khoản &amp; Môi trường API</span>
+                                <div class="flex gap-1.5">
+                                    <button
+                                        type="button"
+                                        onclick="applyVtpEnvPreset('prod')"
+                                        class="px-2.5 py-1 rounded-lg border border-[#E6EAED] bg-[#F9FAFB] hover:border-[#FE9F43] hover:bg-[#FFF6EE] text-[11px] font-semibold text-[#212B36] transition"
+                                    >
+                                        Thực tế (Prod)
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onclick="applyVtpEnvPreset('dev')"
+                                        class="px-2.5 py-1 rounded-lg border border-[#E6EAED] bg-[#F9FAFB] hover:border-[#FE9F43] hover:bg-[#FFF6EE] text-[11px] font-semibold text-[#212B36] transition"
+                                    >
+                                        Thử nghiệm (Dev)
+                                    </button>
+                                </div>
+                            </div>
+                            <label class="block">
+                                <span class="text-[12px] font-semibold text-[#212B36]">Địa chỉ API (Base URL)</span>
+                                <input
+                                    id="vtp-base-url"
+                                    type="text"
+                                    placeholder="https://partner.viettelpost.vn"
+                                    class="mt-1 w-full border border-[#E6EAED] rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
+                                />
+                            </label>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <label class="block">
+                                    <span class="text-[12px] font-semibold text-[#212B36]">Tài khoản (SĐT đăng nhập)</span>
+                                    <input
+                                        id="vtp-username"
+                                        type="text"
+                                        placeholder="Số điện thoại tài khoản VTP"
+                                        class="mt-1 w-full border border-[#E6EAED] rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
+                                    />
+                                </label>
+                                <label class="block">
+                                    <span class="text-[12px] font-semibold text-[#212B36]">Mật khẩu</span>
+                                    <input
+                                        id="vtp-password"
+                                        type="password"
+                                        autocomplete="new-password"
+                                        placeholder="Để trống nếu không đổi"
+                                        class="mt-1 w-full border border-[#E6EAED] rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
+                                    />
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Card 2: Webhook -->
+                        <div class="p-4 bg-white border border-[#E6EAED] rounded-xl space-y-3">
+                            <div class="font-bold text-[#092C4C] text-[13.5px]">2. Webhook cập nhật hành trình &amp; COD</div>
+                            <div>
+                                <span class="block text-[12px] font-semibold text-[#212B36] mb-1">URL nhận Webhook (nhập trên cổng Viettel Post)</span>
+                                <div class="flex items-center gap-2">
+                                    <input
+                                        id="vtp-webhook-url"
+                                        type="text"
+                                        readonly
+                                        placeholder="https://domain-cua-ban/api/vtp/webhook"
+                                        class="flex-1 bg-[#F9FAFB] border border-[#E6EAED] rounded-xl px-3 py-1.5 text-[12px] font-mono text-[#646B72]"
+                                    />
+                                    <button
+                                        type="button"
+                                        onclick="copyVtpWebhookUrl()"
+                                        class="px-3 py-1.5 rounded-xl bg-white hover:bg-[#FFF6EE] text-[#E04F16] border border-[#FED7AA] font-semibold text-[12px] whitespace-nowrap transition"
+                                    >
+                                        Sao chép
+                                    </button>
+                                </div>
+                            </div>
+                            <label class="block">
+                                <span class="text-[12px] font-semibold text-[#212B36]">Secret webhook</span>
+                                <input
+                                    id="vtp-webhook-secret"
+                                    type="password"
+                                    autocomplete="new-password"
+                                    placeholder="Để trống nếu giữ nguyên"
+                                    class="mt-1 w-full border border-[#E6EAED] rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
+                                />
+                            </label>
+                        </div>
+
+                        <div id="vtp-config-status" class="text-[12px] text-[#646B72] px-1"></div>
+                    </div>
+
+                    <!-- Unified Sticky Footer -->
+                    <div class="flex justify-end gap-2 px-5 py-3 border-t border-[#E6EAED] bg-white flex-shrink-0">
                         <button
                             type="button"
                             onclick="
                                 closeModalWithCheck('vtp-config-modal')
                             "
-                            class="px-4 py-2 rounded-xl border border-gray-200 text-gray-700 hover:text-gray-900 font-medium text-[13px]"
+                            class="glass-btn-secondary px-4 py-2 rounded-xl text-[#212B36] hover:text-[#092C4C] font-medium text-[13px] transition"
                         >
                             Đóng
                         </button>
                         <button
                             type="submit"
-                            class="px-5 py-2 rounded-xl bg-[#FE9F43] hover:bg-blue-700 text-white font-bold text-[13px]"
+                            class="glass-btn-primary px-5 py-2 rounded-xl text-white font-bold text-[13px] transition"
                         >
                             Lưu kết nối
                         </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Modal Cấu hình Trợ lý AI & Telegram (OpenAI-compatible + Webhook + Cấp 2) -->
+        <div
+            id="telegram-ai-modal"
+            class="kv-modal hidden fixed inset-0 bg-black/45 backdrop-blur-md z-[170] flex items-center justify-center p-3 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="telegram-ai-modal-title"
+        >
+            <div
+                class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full border border-[#E6EAED] max-h-[92vh] overflow-hidden flex flex-col"
+            >
+                <!-- Unified Header -->
+                <div
+                    class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[#E6EAED] bg-white flex-shrink-0"
+                >
+                    <div class="flex items-center gap-3 min-w-0">
+                        <span
+                            class="w-9 h-9 rounded-xl bg-sky-50 border border-sky-200 text-sky-700 flex items-center justify-center shrink-0"
+                            aria-hidden="true"
+                        >
+                            <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg>
+                        </span>
+                        <div class="min-w-0">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <h2
+                                    id="telegram-ai-modal-title"
+                                    class="font-bold text-[16px] text-[#092C4C] tracking-tight"
+                                >
+                                    Trợ lý AI &amp; Telegram (Cấp 2)
+                                </h2>
+                                <span
+                                    id="tg-ai-status-badge"
+                                    class="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#F7F7F7] text-[#646B72] border border-[#E6EAED]"
+                                >
+                                    Đang tắt
+                                </span>
+                            </div>
+                            <p class="text-[12px] text-[#646B72] truncate">
+                                Kết nối AI chuẩn OpenAI-compatible &amp; Telegram Webhook HTTPS. Khóa API được mã hóa AES-256-GCM.
+                            </p>
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        onclick="closeModalWithCheck('telegram-ai-modal')"
+                        class="w-8 h-8 rounded-full bg-[#F7F7F7] hover:bg-[#E6EAED] text-[#646B72] hover:text-[#092C4C] flex items-center justify-center transition shrink-0"
+                        aria-label="Đóng"
+                    >
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                    </button>
+                </div>
+
+                <!-- Segmented Tab Bar -->
+                <div class="px-5 pt-3 pb-2 bg-[#F9FAFB] border-b border-[#E6EAED] flex-shrink-0">
+                    <div class="inline-flex items-center gap-1 bg-[#F1F5F9] p-1 rounded-xl border border-[#E6EAED] text-[12px]">
+                        <button
+                            type="button"
+                            id="tg-ai-tab-btn-config"
+                            onclick="switchTelegramAiTab('config')"
+                            class="tg-ai-tab-btn px-3.5 py-1.5 rounded-lg bg-white text-[#E04F16] font-bold shadow-2xs transition"
+                        >
+                            Cấu hình Bot &amp; AI
+                        </button>
+                        <button
+                            type="button"
+                            id="tg-ai-tab-btn-links"
+                            onclick="switchTelegramAiTab('links')"
+                            class="tg-ai-tab-btn px-3.5 py-1.5 rounded-lg text-[#646B72] hover:text-[#092C4C] font-medium transition flex items-center gap-1.5"
+                        >
+                            <span>Nhân viên &amp; Báo cáo</span>
+                            <span
+                                id="tg-ai-links-count"
+                                class="px-1.5 py-0.5 rounded-full bg-[#E6EAED] text-[#092C4C] text-[10px] font-bold tabular-nums"
+                                >0</span
+                            >
+                        </button>
+                    </div>
+                </div>
+
+                <form
+                    id="telegram-ai-form"
+                    onsubmit="saveTelegramAiConfig(event)"
+                    class="flex-1 min-h-0 flex flex-col overflow-hidden text-[13px]"
+                >
+                    <div class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[#F9FAFB]/60 space-y-4">
+                        <!-- TAB 1: CẤU HÌNH BOT & AI -->
+                        <div id="tg-ai-tab-panel-config" class="space-y-4">
+                            <!-- Card 1: Telegram Bot & Webhook -->
+                            <div class="p-4 rounded-xl border border-[#E6EAED] bg-white space-y-3">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <span class="font-bold text-[#092C4C] text-[13.5px]">1. Telegram Bot &amp; Webhook HTTPS</span>
+                                    <label class="inline-flex items-center gap-2 cursor-pointer select-none px-2.5 py-1 rounded-lg bg-[#FFF6EE] border border-[#FED7AA]">
+                                        <input
+                                            id="tg-ai-enabled"
+                                            type="checkbox"
+                                            class="rounded border-gray-300 text-[#E04F16] focus:ring-[#FE9F43]"
+                                        />
+                                        <span class="font-semibold text-[12px] text-[#092C4C]">Bật Trợ lý Telegram</span>
+                                    </label>
+                                </div>
+
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <label class="block">
+                                        <span class="text-[12px] font-semibold text-[#212B36]">Domain HTTPS của NKiot</span>
+                                        <input
+                                            id="tg-ai-public-url"
+                                            type="text"
+                                            oninput="updateTelegramWebhookPreview()"
+                                            placeholder="https://pos.cuahang.vn"
+                                            class="mt-1 w-full border border-[#E6EAED] bg-white rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
+                                        />
+                                    </label>
+                                    <label class="block">
+                                        <span class="text-[12px] font-semibold text-[#212B36]">Telegram Bot Token (@BotFather)</span>
+                                        <input
+                                            id="tg-ai-bot-token"
+                                            type="password"
+                                            autocomplete="new-password"
+                                            placeholder="Để trống nếu giữ nguyên"
+                                            class="mt-1 w-full border border-[#E6EAED] bg-white rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
+                                        />
+                                    </label>
+                                </div>
+
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <label class="block">
+                                        <span class="text-[12px] font-semibold text-[#212B36]">Webhook Secret</span>
+                                        <input
+                                            id="tg-ai-webhook-secret"
+                                            type="password"
+                                            autocomplete="new-password"
+                                            placeholder="Tự sinh ngẫu nhiên nếu để trống"
+                                            class="mt-1 w-full border border-[#E6EAED] bg-white rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
+                                        />
+                                    </label>
+                                    <label class="block">
+                                        <span class="text-[12px] font-semibold text-[#212B36]">Chat ID nhóm cảnh báo chung (tùy chọn)</span>
+                                        <input
+                                            id="tg-ai-alert-chat-id"
+                                            type="text"
+                                            placeholder="Ví dụ: -1001234567890"
+                                            class="mt-1 w-full border border-[#E6EAED] bg-white rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
+                                        />
+                                    </label>
+                                </div>
+
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <input
+                                        id="tg-ai-webhook-url"
+                                        type="text"
+                                        readonly
+                                        placeholder="https://domain-cua-ban/api/telegram/webhook"
+                                        class="flex-1 min-w-[200px] text-[12px] font-mono bg-[#F9FAFB] border border-[#E6EAED] rounded-xl px-3 py-1.5 text-[#646B72]"
+                                    />
+                                    <button
+                                        type="button"
+                                        onclick="copyTelegramWebhookUrl()"
+                                        class="px-3 py-1.5 rounded-xl border border-[#FED7AA] bg-white hover:bg-[#FFF6EE] text-[#E04F16] font-semibold text-[12px] transition"
+                                    >
+                                        Sao chép URL
+                                    </button>
+                                    <button
+                                        type="button"
+                                        id="tg-ai-register-webhook-btn"
+                                        onclick="registerTelegramWebhook()"
+                                        class="px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-semibold text-[12px] transition"
+                                    >
+                                        Đăng ký Webhook
+                                    </button>
+                                </div>
+
+                                <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+                                    <input
+                                        id="tg-ai-alerts-enabled"
+                                        type="checkbox"
+                                        class="rounded border-gray-300 text-[#E04F16] focus:ring-[#FE9F43]"
+                                    />
+                                    <span class="text-[12px] text-[#212B36]">
+                                        Gửi cảnh báo chủ động (Viettel Post 505 / lệch COD / biến động SePay)
+                                    </span>
+                                </label>
+                            </div>
+
+                            <!-- Card 2: AI OpenAI-compatible -->
+                            <div class="p-4 rounded-xl border border-[#E6EAED] bg-white space-y-3">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <span class="font-bold text-[#092C4C] text-[13.5px]">2. Cấu hình AI (Chuẩn OpenAI-compatible)</span>
+                                    <div class="flex flex-wrap gap-1">
+                                        <button
+                                            type="button"
+                                            onclick="applyTelegramAiPreset('openai')"
+                                            class="px-2 py-0.5 rounded-lg border border-[#E6EAED] bg-[#F9FAFB] hover:border-[#FE9F43] hover:bg-[#FFF6EE] text-[11px] font-semibold text-[#212B36] transition"
+                                        >
+                                            OpenAI
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onclick="applyTelegramAiPreset('gemini')"
+                                            class="px-2 py-0.5 rounded-lg border border-[#E6EAED] bg-[#F9FAFB] hover:border-[#FE9F43] hover:bg-[#FFF6EE] text-[11px] font-semibold text-[#212B36] transition"
+                                        >
+                                            Gemini
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onclick="applyTelegramAiPreset('deepseek')"
+                                            class="px-2 py-0.5 rounded-lg border border-[#E6EAED] bg-[#F9FAFB] hover:border-[#FE9F43] hover:bg-[#FFF6EE] text-[11px] font-semibold text-[#212B36] transition"
+                                        >
+                                            DeepSeek
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onclick="applyTelegramAiPreset('groq')"
+                                            class="px-2 py-0.5 rounded-lg border border-[#E6EAED] bg-[#F9FAFB] hover:border-[#FE9F43] hover:bg-[#FFF6EE] text-[11px] font-semibold text-[#212B36] transition"
+                                        >
+                                            Groq
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onclick="applyTelegramAiPreset('openrouter')"
+                                            class="px-2 py-0.5 rounded-lg border border-[#E6EAED] bg-[#F9FAFB] hover:border-[#FE9F43] hover:bg-[#FFF6EE] text-[11px] font-semibold text-[#212B36] transition"
+                                        >
+                                            OpenRouter
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onclick="applyTelegramAiPreset('ollama')"
+                                            class="px-2 py-0.5 rounded-lg border border-[#E6EAED] bg-[#F9FAFB] hover:border-[#FE9F43] hover:bg-[#FFF6EE] text-[11px] font-semibold text-[#212B36] transition"
+                                        >
+                                            Ollama
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <label class="block">
+                                        <span class="text-[12px] font-semibold text-[#212B36]">AI Base URL</span>
+                                        <input
+                                            id="tg-ai-llm-base-url"
+                                            type="text"
+                                            placeholder="https://api.openai.com/v1"
+                                            class="mt-1 w-full border border-[#E6EAED] bg-white rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
+                                        />
+                                    </label>
+                                    <label class="block">
+                                        <span class="text-[12px] font-semibold text-[#212B36]">Model</span>
+                                        <input
+                                            id="tg-ai-llm-model"
+                                            type="text"
+                                            placeholder="gpt-4o-mini"
+                                            class="mt-1 w-full border border-[#E6EAED] bg-white rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
+                                        />
+                                    </label>
+                                </div>
+
+                                <label class="block">
+                                    <span class="text-[12px] font-semibold text-[#212B36]">AI API Key</span>
+                                    <input
+                                        id="tg-ai-llm-api-key"
+                                        type="password"
+                                        autocomplete="new-password"
+                                        placeholder="Để trống nếu giữ nguyên hoặc chạy Ollama nội bộ"
+                                        class="mt-1 w-full border border-[#E6EAED] bg-white rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
+                                    />
+                                </label>
+
+                                <label class="inline-flex items-start gap-2 cursor-pointer select-none p-2.5 rounded-xl bg-[#F9FAFB] border border-[#E6EAED]">
+                                    <input
+                                        id="tg-ai-allow-write"
+                                        type="checkbox"
+                                        class="mt-0.5 rounded border-gray-300 text-[#E04F16] focus:ring-[#FE9F43]"
+                                    />
+                                    <span class="text-[12px] text-[#212B36] leading-relaxed">
+                                        <strong>Cho phép Cấp 2 (Thao tác ghi có xác nhận 2 bước):</strong> AI được phép đề xuất lập phiếu thu/chi, thu nợ khách, trả nợ NCC, tạo hóa đơn bán, tạo catalog và chỉ lưu sau khi người dùng bấm nút Xác nhận trên Telegram.
+                                    </span>
+                                </label>
+                            </div>
+
+                            <div id="tg-ai-config-status" class="text-[12px] text-[#646B72] px-1"></div>
+                        </div>
+
+                        <!-- TAB 2: LIÊN KẾT NHÂN VIÊN & BÁO CÁO -->
+                        <div id="tg-ai-tab-panel-links" class="hidden space-y-4">
+                            <div class="p-4 rounded-xl border border-[#E6EAED] bg-white space-y-3">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                        <div class="font-bold text-[#092C4C] text-[13.5px]">Liên kết nhân viên NKiot ↔ Telegram</div>
+                                        <p class="text-[11.5px] text-[#646B72]">
+                                            Mỗi nhân viên liên kết sẽ kế thừa đúng quyền hạn và chi nhánh được cấp trên NKiot.
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        id="tg-ai-daily-summary-btn"
+                                        onclick="sendTelegramDailySummary()"
+                                        class="px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold text-[12px] transition"
+                                    >
+                                        Gửi báo cáo hôm nay
+                                    </button>
+                                </div>
+
+                                <div class="flex flex-wrap gap-2">
+                                    <select
+                                        id="tg-ai-pair-user"
+                                        class="flex-1 min-w-[200px] border border-[#E6EAED] bg-white rounded-xl px-3 py-2 text-[13px] focus:outline-none focus:border-[#FE9F43]"
+                                    ></select>
+                                    <button
+                                        type="button"
+                                        id="tg-ai-pair-btn"
+                                        onclick="generateTelegramPairCode()"
+                                        class="px-4 py-2 rounded-xl bg-[#092C4C] hover:bg-[#0D3B66] text-white font-semibold text-[12.5px] transition"
+                                    >
+                                        Tạo mã /link (10 phút)
+                                    </button>
+                                </div>
+
+                                <div
+                                    id="tg-ai-pair-result"
+                                    class="hidden p-3 rounded-xl border border-[#FED7AA] bg-[#FFF6EE] text-[#092C4C] text-[12.5px] space-y-1.5"
+                                ></div>
+                            </div>
+
+                            <div class="p-4 rounded-xl border border-[#E6EAED] bg-white space-y-2.5">
+                                <div class="font-bold text-[#092C4C] text-[13px]">Danh sách tài khoản đã liên kết</div>
+                                <div id="tg-ai-links-list" class="space-y-2"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Unified Sticky Footer -->
+                    <div class="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-[#E6EAED] bg-white flex-shrink-0">
+                        <button
+                            type="button"
+                            id="tg-ai-test-llm-btn"
+                            onclick="testTelegramLlm()"
+                            class="px-3.5 py-2 rounded-xl border border-[#E6EAED] bg-white hover:bg-[#F7F7F7] text-[#092C4C] font-semibold text-[12.5px] transition"
+                        >
+                            Kiểm tra kết nối AI
+                        </button>
+                        <div class="flex items-center gap-2 ml-auto">
+                            <button
+                                type="button"
+                                onclick="closeModalWithCheck('telegram-ai-modal')"
+                                class="glass-btn-secondary px-4 py-2 rounded-xl text-[#212B36] hover:text-[#092C4C] font-medium text-[13px] transition"
+                            >
+                                Đóng
+                            </button>
+                            <button
+                                type="submit"
+                                class="glass-btn-primary px-5 py-2 rounded-xl text-white font-bold text-[13px] transition"
+                            >
+                                Lưu cấu hình
+                            </button>
+                        </div>
                     </div>
                 </form>
             </div>
