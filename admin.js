@@ -374,7 +374,7 @@
                     })
                 );
                 toolsGroup.append(stopBtn);
-            } else {
+            } else if (isShopActive) {
                 const startBtn = document.createElement('button');
                 startBtn.type = 'button';
                 startBtn.className = 'btn-action-icon btn-action-success';

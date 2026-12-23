@@ -54,10 +54,10 @@ function assertBaseUrl(baseUrl) {
     return url.origin;
 }
 
-async function request(method, path, { body, token, timeoutMs = 15000 } = {}) {
+async function request(method, path, { body, token, timeoutMs = 15000, skipAuth = false } = {}) {
     const effective = effectiveConfig();
     const origin = assertBaseUrl(effective.baseUrl);
-    const auth = token || effective.token;
+    const auth = skipAuth ? '' : token || effective.token;
     const headers = { 'Content-Type': 'application/json;charset=UTF-8' };
     if (auth) headers.Token = auth;
     let res;
@@ -88,8 +88,10 @@ async function request(method, path, { body, token, timeoutMs = 15000 } = {}) {
         const message = Array.isArray(payload?.message)
             ? payload.message.join('; ')
             : payload?.message || `Viettel Post trả HTTP ${res.status}.`;
+        // Không trả nguyên HTTP 401/403 của hãng về trình duyệt (tránh client hiểu nhầm hết phiên POS).
+        const status = res.ok || res.status === 401 || res.status === 403 ? 502 : res.status;
         throw Object.assign(new Error(String(message)), {
-            status: res.ok ? 502 : res.status,
+            status,
             httpStatus: res.status
         });
     }
@@ -151,7 +153,7 @@ async function requestWithAuth(method, path, { body, timeoutMs } = {}) {
         const token = effective.token || (await ensureToken());
         return await request(method, path, { body, token, timeoutMs });
     } catch (error) {
-        if (TOKEN_EXPIRED.test(String(error.message))) {
+        if (error.httpStatus === 401 || TOKEN_EXPIRED.test(String(error.message))) {
             const fresh = await ensureToken(true);
             return request(method, path, { body, token: fresh, timeoutMs });
         }
@@ -180,7 +182,10 @@ async function login() {
                 status: 500
             }
         );
-    return request('POST', '/v2/user/Login', { body: { USERNAME: username, PASSWORD: password } });
+    return request('POST', '/v2/user/Login', {
+        body: { USERNAME: username, PASSWORD: password },
+        skipAuth: true
+    });
 }
 
 // Lấy token dài hạn/ủy quyền từ token của bước Login.
@@ -205,10 +210,10 @@ async function wardsNew(provinceId) {
 
 // Danh sách dịch vụ khả dụng + cước theo địa chỉ ID / địa chỉ chi tiết.
 async function getPriceAll(payload) {
-    return request('POST', '/v2/order/getPriceAll', { body: payload });
+    return requestWithAuth('POST', '/v2/order/getPriceAll', { body: payload });
 }
 async function getPriceAllNlp(payload) {
-    return request('POST', '/v2/order/getPriceAllNlp', { body: payload });
+    return requestWithAuth('POST', '/v2/order/getPriceAllNlp', { body: payload });
 }
 
 // Danh sách dịch vụ khả dụng cho một tuyến, đã chuẩn hóa về { code, name, price, time }.
@@ -217,7 +222,7 @@ async function getPriceAllNlp(payload) {
 async function availableServices(payload) {
     let out;
     try {
-        out = await request('POST', '/v2/order/getPriceAllNlp', { body: payload });
+        out = await requestWithAuth('POST', '/v2/order/getPriceAllNlp', { body: payload });
     } catch (error) {
         if (/does not apply/i.test(String(error.message))) return [];
         throw error;
@@ -235,10 +240,10 @@ async function availableServices(payload) {
 
 // Tính cước một dịch vụ cụ thể.
 async function getPrice(payload) {
-    return request('POST', '/v2/order/getPrice', { body: payload });
+    return requestWithAuth('POST', '/v2/order/getPrice', { body: payload });
 }
 async function getPriceNlp(payload) {
-    return request('POST', '/v2/order/getPriceNlp', { body: payload });
+    return requestWithAuth('POST', '/v2/order/getPriceNlp', { body: payload });
 }
 
 // Tạo vận đơn. CHECK_UNIQUE bật để hãng từ chối nếu ORDER_NUMBER đã tồn tại.

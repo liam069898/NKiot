@@ -17,18 +17,34 @@ function escapeHTML(value) {
 function trustedHTML(value) {
     return new HTMLValue(String(value ?? ''));
 }
+function escapeJsString(value) {
+    return String(value ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/"/g, '\\"')
+        .replace(/\r/g, '\\r')
+        .replace(/\n/g, '\\n')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029');
+}
+function isInsideInlineJsSingleQuote(htmlPrefix) {
+    const match = /\bon\w+\s*=\s*"([^"]*)$/.exec(htmlPrefix);
+    if (!match) return false;
+    const attrSoFar = match[1].replace(/\\./g, '');
+    let singleQuotes = 0;
+    for (let i = 0; i < attrSoFar.length; i++) {
+        if (attrSoFar[i] === "'") singleQuotes++;
+    }
+    return singleQuotes % 2 === 1;
+}
 function renderHTML(strings, ...values) {
     let result = strings[0];
     values.forEach((value, index) => {
         if (value instanceof HTMLValue) result += value.value;
         else {
             let text = String(value ?? '');
-            // Legacy inline handlers contain quoted IDs. Escape for both JS and HTML contexts.
-            if (
-                /\bon\w+\s*=\s*"[^"]*$/.test(result) &&
-                result.endsWith("'") &&
-                strings[index + 1].startsWith("'")
-            ) {
+            // Inline handlers may embed values inside single-quoted JS strings (standalone or interpolated).
+            if (isInsideInlineJsSingleQuote(result)) {
                 text = text
                     .replace(/\\/g, '\\\\')
                     .replace(/'/g, "\\'")

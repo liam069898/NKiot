@@ -854,15 +854,15 @@ function handleWebhook(input, authHeader = '') {
         sent = Buffer.from(/^apikey\s+(.+)$/i.exec(authHeader)?.[1] || '');
     if (!secret || sent.length !== expected.length || !crypto.timingSafeEqual(sent, expected))
         fail('Webhook chưa được xác thực.', 401);
-    return atomic((d) => {
+    const outcome = atomic((d) => {
         const rows = d
             .prepare(
-                'SELECT id,bankName,bankCode,providerAccountId FROM bank_accounts WHERE active=1 AND accountNumber=?'
+                'SELECT id,bankName,bankCode,providerAccountId,accountNumber,branchIds FROM bank_accounts WHERE active=1 AND accountNumber=?'
             )
             .all(String(input?.accountNumber || ''));
         if (rows.length !== 1) fail('Không xác định được tài khoản ngân hàng.', 404);
         const [account] = rows;
-        if (input.gateway !== undefined) {
+        if (input.gateway != null) {
             const gateway = bankKey(input.gateway);
             if (
                 !gateway ||
@@ -876,8 +876,31 @@ function handleWebhook(input, authHeader = '') {
         }
         const result = storeTransaction(input, rows[0].id);
         updateBalance(d, rows[0].id);
-        return result;
+        return { ...result, account };
     });
+    if (!outcome.duplicate) {
+        try {
+            const dir = input.transferType === 'out' ? 'TIỀN RA (-)' : 'TIỀN VÀO (+)';
+            const amt = Number(input.transferAmount || 0).toLocaleString('vi-VN');
+            const content = String(input.content || input.transaction_content || '')
+                .trim()
+                .slice(0, 180);
+            const branchIds = accountBranches(outcome.account);
+            let branchName = '';
+            if (branchIds.length === 1) {
+                branchName =
+                    db.getDb().prepare('SELECT name FROM branches WHERE id=?').get(branchIds[0])
+                        ?.name || '';
+            }
+            const tg = require('./telegram-ai-service');
+            void tg.notifyAlert({
+                title: `🏦 Biến động ngân hàng (${dir})`,
+                body: `• Tài khoản: ${outcome.account.bankName} — ${outcome.account.accountNumber}\n• Số tiền: ${input.transferType === 'out' ? '-' : '+'}${amt}đ${content ? `\n• Nội dung: ${content}` : ''}`,
+                branch: branchName
+            });
+        } catch {}
+    }
+    return { duplicate: outcome.duplicate, id: outcome.id };
 }
 async function sync(user, accountId) {
     adminOnly(user);

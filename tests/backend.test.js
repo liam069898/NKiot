@@ -4495,57 +4495,6 @@ test('Viettel Post config saves over the real API and webhook always answers 200
         DATA: { ORDER_NUMBER: 'X', ORDER_STATUS: 200 },
         TOKEN: 'wrong'
     });
-
-    test('deliverySale falls back to branch address when sender address is empty', () => {
-        const data = db.getAllData();
-        data.branches.find((b) => b.id === 'A').address = '12 Lê Lợi, Q1';
-        data.branches.find((b) => b.id === 'A').phone = '0911111111';
-        db.saveAllData(data);
-        const res = command('deliverySale', {
-            branch: 'A',
-            items: [{ code: 'SP', qty: 1 }],
-            carrierType: 'viettelpost',
-            receiverName: 'Khách',
-            receiverPhone: '0987654321',
-            receiverAddress: 'Đường Nguyễn Huệ, Q1'
-        }).result;
-        assert.equal(res.delivery.senderAddress, '12 Lê Lợi, Q1');
-        assert.equal(res.delivery.senderPhone, '0911111111');
-        assert.equal(res.delivery.senderName, 'A');
-    });
-
-    test('requeue endpoint resets a failed create_order task and answers 200', async () => {
-        const res = command('deliverySale', {
-            branch: 'A',
-            items: [{ code: 'SP', qty: 1 }],
-            carrierType: 'viettelpost',
-            receiverName: 'Khách',
-            receiverPhone: '0987654321',
-            receiverAddress: 'Đường Nguyễn Huệ, Q1'
-        }).result;
-        const deliveryId = res.delivery.id;
-        db.getDb()
-            .prepare(
-                "UPDATE delivery_tasks SET status='failed', lastError='Sender address is required' WHERE deliveryId=?"
-            )
-            .run(deliveryId);
-        const login = await request('POST', '/api/login', {
-            username: 'admin',
-            password: 'Test-password-123'
-        });
-        const cookie = login.headers['set-cookie'].split(';')[0];
-        const requeued = await request('POST', '/api/vtp/requeue', { id: deliveryId }, cookie, {
-            'x-nkiot-csrf': login.json.csrfToken
-        });
-        assert.equal(requeued.status, 200, requeued.body);
-        const task = db
-            .getDb()
-            .prepare('SELECT status, lastError FROM delivery_tasks WHERE deliveryId=?')
-            .get(deliveryId);
-        assert.equal(task.status, 'pending');
-        assert.equal(task.lastError, '');
-    });
-
     assert.equal(bad.status, 200);
     assert.equal(bad.json.reason, 'invalid_secret');
     const ok = await request('POST', '/api/vtp/webhook', {
@@ -4554,219 +4503,263 @@ test('Viettel Post config saves over the real API and webhook always answers 200
     });
     assert.equal(ok.status, 200);
     assert.equal(ok.json.reason, 'unknown_shipment');
+});
 
-    test('Viettel Post label and action endpoints validate the delivery order', async () => {
-        const login = await request('POST', '/api/login', {
-            username: 'admin',
-            password: 'Test-password-123'
-        });
-        const cookie = login.headers['set-cookie'].split(';')[0];
-        const csrf = { 'x-nkiot-csrf': login.json.csrfToken };
+test('deliverySale falls back to branch address when sender address is empty', () => {
+    const data = db.getAllData();
+    data.branches.find((b) => b.id === 'A').address = '12 Lê Lợi, Q1';
+    data.branches.find((b) => b.id === 'A').phone = '0911111111';
+    db.saveAllData(data);
+    const res = command('deliverySale', {
+        branch: 'A',
+        items: [{ code: 'SP', qty: 1 }],
+        carrierType: 'viettelpost',
+        receiverName: 'Khách',
+        receiverPhone: '0987654321',
+        receiverAddress: 'Đường Nguyễn Huệ, Q1'
+    }).result;
+    assert.equal(res.delivery.senderAddress, '12 Lê Lợi, Q1');
+    assert.equal(res.delivery.senderPhone, '0911111111');
+    assert.equal(res.delivery.senderName, 'A');
+});
 
-        // Đơn không tồn tại
-        const missingLabel = await request('POST', '/api/vtp/label', { id: 'NOPE' }, cookie, csrf);
-        assert.equal(missingLabel.status, 404);
-        const missingAction = await request(
-            'POST',
-            '/api/vtp/action',
-            { id: 'NOPE', action: 'cancel' },
-            cookie,
-            csrf
-        );
-        assert.equal(missingAction.status, 409);
-        assert.match(missingAction.json.error, /Không tìm thấy vận đơn/);
-
-        // Thao tác không hợp lệ
-        const badAction = await request(
-            'POST',
-            '/api/vtp/action',
-            { id: 'NOPE', action: 'bogus' },
-            cookie,
-            csrf
-        );
-        assert.equal(badAction.status, 409);
-
-        // Đơn VTP chưa có mã vận đơn: không in nhãn / không hủy qua hãng được
-        const res = command('deliverySale', {
-            branch: 'A',
-            items: [{ code: 'SP', qty: 1 }],
-            carrierType: 'viettelpost',
-            receiverName: 'Khách',
-            receiverPhone: '0987654321',
-            receiverAddress: 'Đường Nguyễn Huệ, Q1'
-        }).result;
-        const deliveryId = res.delivery.id;
-        const labelNoCode = await request(
-            'POST',
-            '/api/vtp/label',
-            { id: deliveryId },
-            cookie,
-            csrf
-        );
-        assert.equal(labelNoCode.status, 409);
-        assert.match(labelNoCode.json.error, /chưa có mã vận đơn/);
-        const cancelNoCode = await request(
-            'POST',
-            '/api/vtp/action',
-            { id: deliveryId, action: 'cancel' },
-            cookie,
-            csrf
-        );
-        assert.equal(cancelNoCode.status, 409);
-        assert.match(cancelNoCode.json.error, /chưa có mã vận đơn/);
+test('requeue endpoint resets a failed create_order task and answers 200', async () => {
+    const res = command('deliverySale', {
+        branch: 'A',
+        items: [{ code: 'SP', qty: 1 }],
+        carrierType: 'viettelpost',
+        receiverName: 'Khách',
+        receiverPhone: '0987654321',
+        receiverAddress: 'Đường Nguyễn Huệ, Q1'
+    }).result;
+    const deliveryId = res.delivery.id;
+    db.getDb()
+        .prepare(
+            "UPDATE delivery_tasks SET status='failed', lastError='Sender address is required' WHERE deliveryId=?"
+        )
+        .run(deliveryId);
+    const login = await request('POST', '/api/login', {
+        username: 'admin',
+        password: 'Test-password-123'
     });
-
-    test('Viettel Post quote, edit and batch label endpoints respond safely', async () => {
-        const login = await request('POST', '/api/login', {
-            username: 'admin',
-            password: 'Test-password-123'
-        });
-        const cookie = login.headers['set-cookie'].split(';')[0];
-        const csrf = { 'x-nkiot-csrf': login.json.csrfToken };
-        const H = [cookie, csrf];
-
-        // Chưa cấu hình VTP: trả 200 với quote null thay vì lỗi chặn bán hàng
-        const quote = await request(
-            'POST',
-            '/api/vtp/quote',
-            { senderAddress: 'A', receiverAddress: 'B', weightGram: 200, service: 'VCN' },
-            ...H
-        );
-        assert.equal(quote.status, 200);
-        assert.equal(quote.json.success, true);
-        assert.equal(quote.json.quote, null);
-
-        // Sửa vận đơn không tồn tại
-        const edit = await request('POST', '/api/vtp/edit', { id: 'NOPE', note: 'x' }, ...H);
-        assert.equal(edit.status, 409);
-        assert.match(edit.json.error, /Không tìm thấy vận đơn/);
-
-        // In hàng loạt khi không có đơn nào có mã
-        const batch = await request('POST', '/api/vtp/label-batch', { ids: [] }, ...H);
-        assert.equal(batch.status, 409);
-        assert.match(batch.json.error, /Không có vận đơn nào/);
+    const cookie = login.headers['set-cookie'].split(';')[0];
+    const requeued = await request('POST', '/api/vtp/requeue', { id: deliveryId }, cookie, {
+        'x-nkiot-csrf': login.json.csrfToken
     });
+    assert.equal(requeued.status, 200, requeued.body);
+    const task = db
+        .getDb()
+        .prepare('SELECT status, lastError FROM delivery_tasks WHERE deliveryId=?')
+        .get(deliveryId);
+    assert.equal(task.status, 'pending');
+    assert.equal(task.lastError, '');
+});
 
-    test('delivery status history is append-only and older rows survive snapshot saves', () => {
-        const d = db.getDb();
-        d.exec('DELETE FROM delivery_status_history');
-        const ins = d.prepare(
-            'INSERT INTO delivery_status_history (id, deliveryId, orderNumber, statusCode, statusName, statusDate, receivedAt) VALUES (?,?,?,?,?,?,?)'
-        );
-        d.exec('BEGIN');
-        for (let i = 0; i < 2200; i++)
-            ins.run(`H${i}`, 'GHX', 'VPX', 200, `s${i}`, String(i), String(i));
-        d.exec('COMMIT');
-        const count = () => d.prepare('SELECT COUNT(*) AS n FROM delivery_status_history').get().n;
-        assert.equal(count(), 2200);
-
-        // Lưu snapshot (như mỗi giao dịch POS) không được xoá lịch sử cũ
-        db.saveAllData(db.getAllData());
-        assert.equal(count(), 2200, 'không được cắt bớt lịch sử khi lưu snapshot');
-        assert.ok(
-            d.prepare("SELECT 1 FROM delivery_status_history WHERE id='H0'").get(),
-            'dòng cũ nhất vẫn còn'
-        );
-        const newest = db.getAllData().delivery_status_history[0];
-        assert.equal(newest.id, 'H2199', 'vẫn đọc mới nhất trước');
+test('Viettel Post label and action endpoints validate the delivery order', async () => {
+    const login = await request('POST', '/api/login', {
+        username: 'admin',
+        password: 'Test-password-123'
     });
+    const cookie = login.headers['set-cookie'].split(';')[0];
+    const csrf = { 'x-nkiot-csrf': login.json.csrfToken };
 
-    test('Viettel Post delivery APIs reject an order from another branch', async () => {
-        // Nhân viên chỉ thuộc chi nhánh B
-        const data = db.getAllData();
-        data.users.push({
-            id: 'SHIPB',
-            code: 'SHIPB',
-            name: 'Ship B',
-            username: 'shipb',
-            password: hashPassword('Test-password-123'),
-            role: 'staff',
-            status: 'active',
-            permissions: { shipping: true },
-            branch: 'B',
-            branches: ['B']
-        });
-        db.saveAllData(data);
+    // Đơn không tồn tại
+    const missingLabel = await request('POST', '/api/vtp/label', { id: 'NOPE' }, cookie, csrf);
+    assert.equal(missingLabel.status, 404);
+    const missingAction = await request(
+        'POST',
+        '/api/vtp/action',
+        { id: 'NOPE', action: 'cancel' },
+        cookie,
+        csrf
+    );
+    assert.equal(missingAction.status, 409);
+    assert.match(missingAction.json.error, /Không tìm thấy vận đơn/);
 
-        // Đơn thuộc chi nhánh A
-        const order = command('deliverySale', {
-            branch: 'A',
-            items: [{ code: 'SP', qty: 1 }],
-            carrierType: 'viettelpost',
-            receiverName: 'Khách',
-            receiverPhone: '0987654321',
-            receiverAddress: 'Đường Nguyễn Huệ, Q1'
-        }).result.delivery;
+    // Thao tác không hợp lệ
+    const badAction = await request(
+        'POST',
+        '/api/vtp/action',
+        { id: 'NOPE', action: 'bogus' },
+        cookie,
+        csrf
+    );
+    assert.equal(badAction.status, 409);
 
-        const login = await request('POST', '/api/login', {
-            username: 'shipb',
-            password: 'Test-password-123'
-        });
-        const cookie = login.headers['set-cookie'].split(';')[0];
-        const csrf = { 'x-nkiot-csrf': login.json.csrfToken };
-        for (const [path, payload] of [
-            ['/api/vtp/label', { id: order.id }],
-            ['/api/vtp/edit', { id: order.id, note: 'x' }],
-            ['/api/vtp/action', { id: order.id, action: 'cancel' }],
-            ['/api/vtp/requeue', { id: order.id }],
-            ['/api/vtp/label-batch', { ids: [order.id] }]
-        ]) {
-            const res = await request('POST', path, payload, cookie, csrf);
-            assert.equal(res.status, 403, `${path} phải chặn chi nhánh khác: ${res.body}`);
-        }
+    // Đơn VTP chưa có mã vận đơn: không in nhãn / không hủy qua hãng được
+    const res = command('deliverySale', {
+        branch: 'A',
+        items: [{ code: 'SP', qty: 1 }],
+        carrierType: 'viettelpost',
+        receiverName: 'Khách',
+        receiverPhone: '0987654321',
+        receiverAddress: 'Đường Nguyễn Huệ, Q1'
+    }).result;
+    const deliveryId = res.delivery.id;
+    const labelNoCode = await request('POST', '/api/vtp/label', { id: deliveryId }, cookie, csrf);
+    assert.equal(labelNoCode.status, 409);
+    assert.match(labelNoCode.json.error, /chưa có mã vận đơn/);
+    const cancelNoCode = await request(
+        'POST',
+        '/api/vtp/action',
+        { id: deliveryId, action: 'cancel' },
+        cookie,
+        csrf
+    );
+    assert.equal(cancelNoCode.status, 409);
+    assert.match(cancelNoCode.json.error, /chưa có mã vận đơn/);
+});
+
+test('Viettel Post quote, edit and batch label endpoints respond safely', async () => {
+    const login = await request('POST', '/api/login', {
+        username: 'admin',
+        password: 'Test-password-123'
     });
+    const cookie = login.headers['set-cookie'].split(';')[0];
+    const csrf = { 'x-nkiot-csrf': login.json.csrfToken };
+    const H = [cookie, csrf];
 
-    test('manual Viettel Post shipment keeps the entered code and skips create-order task', () => {
-        const res = command('deliverySale', {
-            branch: 'A',
-            items: [{ code: 'SP', qty: 1 }],
-            carrierType: 'viettelpost',
-            manualShipment: true,
-            shipmentCode: '157254127143',
-            receiverName: 'Khách',
-            receiverPhone: '0987654321',
-            receiverAddress: 'Đường Nguyễn Huệ, Q1'
-        }).result;
-        const order = res.delivery;
-        assert.equal(order.carrierType, 'viettelpost');
-        assert.equal(order.status, 'confirmed', 'đơn nhập tay bắt đầu ở Chờ lấy hàng');
-        assert.equal(order.shipmentCode, '157254127143');
-        assert.equal(order.manualShipment, true);
-        assert.equal(
-            db.getAllData().delivery_tasks.some((t) => t.deliveryId === order.id),
-            false,
-            'không tạo tác vụ tạo vận đơn'
-        );
+    // Chưa cấu hình VTP: trả 200 với quote null thay vì lỗi chặn bán hàng
+    const quote = await request(
+        'POST',
+        '/api/vtp/quote',
+        { senderAddress: 'A', receiverAddress: 'B', weightGram: 200, service: 'VCN' },
+        ...H
+    );
+    assert.equal(quote.status, 200);
+    assert.equal(quote.json.success, true);
+    assert.equal(quote.json.quote, null);
 
-        // Thiếu mã vận đơn khi chọn Viettel Post nhập tay
-        assert.throws(
-            () =>
-                command('deliverySale', {
-                    branch: 'A',
-                    items: [{ code: 'SP', qty: 1 }],
-                    carrierType: 'viettelpost',
-                    manualShipment: true,
-                    receiverName: 'Khách',
-                    receiverPhone: '0987654321',
-                    receiverAddress: 'Q1'
-                }),
-            /mã vận đơn/i
-        );
+    // Sửa vận đơn không tồn tại
+    const edit = await request('POST', '/api/vtp/edit', { id: 'NOPE', note: 'x' }, ...H);
+    assert.equal(edit.status, 409);
+    assert.match(edit.json.error, /Không tìm thấy vận đơn/);
 
-        // Trùng mã vận đơn với đơn đang hoạt động
-        assert.throws(
-            () =>
-                command('deliverySale', {
-                    branch: 'A',
-                    items: [{ code: 'SP', qty: 1 }],
-                    carrierType: 'viettelpost',
-                    manualShipment: true,
-                    shipmentCode: '157254127143',
-                    receiverName: 'Khách',
-                    receiverPhone: '0987654321',
-                    receiverAddress: 'Q1'
-                }),
-            /đã dùng/
-        );
+    // In hàng loạt khi không có đơn nào có mã
+    const batch = await request('POST', '/api/vtp/label-batch', { ids: [] }, ...H);
+    assert.equal(batch.status, 409);
+    assert.match(batch.json.error, /Không có vận đơn nào/);
+});
+
+test('delivery status history is append-only and older rows survive snapshot saves', () => {
+    const d = db.getDb();
+    d.exec('DELETE FROM delivery_status_history');
+    const ins = d.prepare(
+        'INSERT INTO delivery_status_history (id, deliveryId, orderNumber, statusCode, statusName, statusDate, receivedAt) VALUES (?,?,?,?,?,?,?)'
+    );
+    d.exec('BEGIN');
+    for (let i = 0; i < 2200; i++)
+        ins.run(`H${i}`, 'GHX', 'VPX', 200, `s${i}`, String(i), String(i));
+    d.exec('COMMIT');
+    const count = () => d.prepare('SELECT COUNT(*) AS n FROM delivery_status_history').get().n;
+    assert.equal(count(), 2200);
+
+    // Lưu snapshot (như mỗi giao dịch POS) không được xoá lịch sử cũ
+    db.saveAllData(db.getAllData());
+    assert.equal(count(), 2200, 'không được cắt bớt lịch sử khi lưu snapshot');
+    assert.ok(
+        d.prepare("SELECT 1 FROM delivery_status_history WHERE id='H0'").get(),
+        'dòng cũ nhất vẫn còn'
+    );
+    const newest = db.getAllData().delivery_status_history[0];
+    assert.equal(newest.id, 'H2199', 'vẫn đọc mới nhất trước');
+});
+
+test('Viettel Post delivery APIs reject an order from another branch', async () => {
+    // Nhân viên chỉ thuộc chi nhánh B
+    const data = db.getAllData();
+    data.users.push({
+        id: 'SHIPB',
+        code: 'SHIPB',
+        name: 'Ship B',
+        username: 'shipb',
+        password: hashPassword('Test-password-123'),
+        role: 'staff',
+        status: 'active',
+        permissions: { shipping: true },
+        branch: 'B',
+        branches: ['B']
     });
+    db.saveAllData(data);
+
+    // Đơn thuộc chi nhánh A
+    const order = command('deliverySale', {
+        branch: 'A',
+        items: [{ code: 'SP', qty: 1 }],
+        carrierType: 'viettelpost',
+        receiverName: 'Khách',
+        receiverPhone: '0987654321',
+        receiverAddress: 'Đường Nguyễn Huệ, Q1'
+    }).result.delivery;
+
+    const login = await request('POST', '/api/login', {
+        username: 'shipb',
+        password: 'Test-password-123'
+    });
+    const cookie = login.headers['set-cookie'].split(';')[0];
+    const csrf = { 'x-nkiot-csrf': login.json.csrfToken };
+    for (const [path, payload] of [
+        ['/api/vtp/label', { id: order.id }],
+        ['/api/vtp/edit', { id: order.id, note: 'x' }],
+        ['/api/vtp/action', { id: order.id, action: 'cancel' }],
+        ['/api/vtp/requeue', { id: order.id }],
+        ['/api/vtp/label-batch', { ids: [order.id] }]
+    ]) {
+        const res = await request('POST', path, payload, cookie, csrf);
+        assert.equal(res.status, 403, `${path} phải chặn chi nhánh khác: ${res.body}`);
+    }
+});
+
+test('manual Viettel Post shipment keeps the entered code and skips create-order task', () => {
+    const res = command('deliverySale', {
+        branch: 'A',
+        items: [{ code: 'SP', qty: 1 }],
+        carrierType: 'viettelpost',
+        manualShipment: true,
+        shipmentCode: '157254127143',
+        receiverName: 'Khách',
+        receiverPhone: '0987654321',
+        receiverAddress: 'Đường Nguyễn Huệ, Q1'
+    }).result;
+    const order = res.delivery;
+    assert.equal(order.carrierType, 'viettelpost');
+    assert.equal(order.status, 'confirmed', 'đơn nhập tay bắt đầu ở Chờ lấy hàng');
+    assert.equal(order.shipmentCode, '157254127143');
+    assert.equal(order.manualShipment, true);
+    assert.equal(
+        db.getAllData().delivery_tasks.some((t) => t.deliveryId === order.id),
+        false,
+        'không tạo tác vụ tạo vận đơn'
+    );
+
+    // Thiếu mã vận đơn khi chọn Viettel Post nhập tay
+    assert.throws(
+        () =>
+            command('deliverySale', {
+                branch: 'A',
+                items: [{ code: 'SP', qty: 1 }],
+                carrierType: 'viettelpost',
+                manualShipment: true,
+                receiverName: 'Khách',
+                receiverPhone: '0987654321',
+                receiverAddress: 'Q1'
+            }),
+        /mã vận đơn/i
+    );
+
+    // Trùng mã vận đơn với đơn đang hoạt động
+    assert.throws(
+        () =>
+            command('deliverySale', {
+                branch: 'A',
+                items: [{ code: 'SP', qty: 1 }],
+                carrierType: 'viettelpost',
+                manualShipment: true,
+                shipmentCode: '157254127143',
+                receiverName: 'Khách',
+                receiverPhone: '0987654321',
+                receiverAddress: 'Q1'
+            }),
+        /đã dùng/
+    );
 });

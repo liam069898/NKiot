@@ -546,6 +546,54 @@ const MIGRATIONS = [
             // NULL keeps existing start-of-day entries inclusive at midnight.
             addColumn(db, 'bank_opening_balances', 'currentAt TEXT');
         }
+    },
+    {
+        version: 25,
+        name: 'telegram_ai_assistant',
+        up(db) {
+            db.exec(`
+                CREATE TABLE IF NOT EXISTS telegram_links (
+                    telegramUserId TEXT PRIMARY KEY,
+                    chatId TEXT NOT NULL,
+                    telegramUsername TEXT NOT NULL DEFAULT '',
+                    userId TEXT NOT NULL,
+                    alertsEnabled INTEGER NOT NULL DEFAULT 1,
+                    linkedAt TEXT NOT NULL,
+                    lastActiveAt TEXT
+                );
+                CREATE INDEX IF NOT EXISTS tg_links_user ON telegram_links(userId);
+                CREATE TABLE IF NOT EXISTS telegram_pair_codes (
+                    code TEXT PRIMARY KEY,
+                    userId TEXT NOT NULL,
+                    createdBy TEXT NOT NULL,
+                    expiresAt TEXT NOT NULL,
+                    consumedAt TEXT
+                );
+                CREATE TABLE IF NOT EXISTS telegram_pending_actions (
+                    id TEXT PRIMARY KEY,
+                    telegramUserId TEXT NOT NULL,
+                    chatId TEXT NOT NULL,
+                    userId TEXT NOT NULL,
+                    actionType TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    requestId TEXT NOT NULL,
+                    expiresAt TEXT NOT NULL,
+                    createdAt TEXT NOT NULL,
+                    resolvedAt TEXT
+                );
+                CREATE INDEX IF NOT EXISTS tg_pending_user ON telegram_pending_actions(telegramUserId, status);
+                CREATE TABLE IF NOT EXISTS telegram_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    chatId TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    createdAt TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS tg_messages_chat ON telegram_messages(chatId, id DESC);
+            `);
+        }
     }
 ];
 

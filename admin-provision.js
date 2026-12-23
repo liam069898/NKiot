@@ -278,19 +278,41 @@ function createProvisioner({ dataDir, hubUrl = 'http://127.0.0.1:4000' }) {
         });
     }
 
+    let hubStarting = null;
     async function ensureHub() {
         const url = new URL(hubUrl);
         if (!['127.0.0.1', 'localhost'].includes(url.hostname)) return;
-        if (hubChild && hubChild.exitCode === null) return;
-        const port = Number(url.port || 80);
-        if (!(await portFree(port))) return;
-        hubChild = spawnNode(
-            'hub-server.js',
-            { ...process.env, HOST: '127.0.0.1', PORT: String(port), NKIOT_HUB_DB_PATH: hubPath },
-            root,
-            'hub.log'
-        );
-        await waitReady(hubChild, port, `127.0.0.1:${port}`);
+        if (hubChild && hubChild.exitCode === null && hubChild.signalCode === null) return;
+        if (hubStarting) return hubStarting;
+        hubStarting = (async () => {
+            const port = Number(url.port || 80);
+            if (!(await portFree(port))) return;
+            const child = spawnNode(
+                'hub-server.js',
+                {
+                    ...process.env,
+                    HOST: '127.0.0.1',
+                    PORT: String(port),
+                    NKIOT_HUB_DB_PATH: hubPath,
+                    NKIOT_HUB_MEDIA_DIR: path.join(root, 'hub-media')
+                },
+                root,
+                'hub.log'
+            );
+            hubChild = child;
+            try {
+                await waitReady(child, port, `127.0.0.1:${port}`);
+            } catch (error) {
+                await stopChild(child);
+                if (hubChild === child) hubChild = null;
+                throw error;
+            }
+        })();
+        try {
+            await hubStarting;
+        } finally {
+            hubStarting = null;
+        }
     }
     const alive = (pid) => {
         try {
@@ -336,38 +358,50 @@ function createProvisioner({ dataDir, hubUrl = 'http://127.0.0.1:4000' }) {
             child.kill('SIGTERM');
         });
     }
+    const startingTenants = new Map();
     async function start(id) {
-        const tenant = list().find((item) => item.id === id);
-        if (!tenant) fail('Không tìm thấy tenant local.', 404);
-        if (isRunning(id)) return;
-        const directory = path.join(tenantsDir, id);
-        await stopStale(directory);
-        await ensureHub();
-        if (!(await portFree(tenant.port)))
-            fail(`Cổng ${tenant.port} đang bị chương trình khác dùng.`, 409);
-        const child = spawnNode(
-            'server.js',
-            {
-                ...process.env,
-                ...readEnv(tenant.envPath),
-                // Override inherited/global settings, including legacy tenant.env files.
-                NKIOT_UPLOADS_DIR: path.join(directory, 'uploads')
-            },
-            directory,
-            'pos.log'
-        );
-        children.set(id, child);
-        fs.writeFileSync(path.join(directory, 'pos.pid'), String(child.pid), { mode: 0o600 });
-        child.once('exit', () => {
-            if (children.get(id) !== child) return;
-            children.delete(id);
-            fs.rmSync(path.join(directory, 'pos.pid'), { force: true });
-        });
+        if (startingTenants.has(id)) return startingTenants.get(id);
+        const task = (async () => {
+            const tenant = list().find((item) => item.id === id);
+            if (!tenant) fail('Không tìm thấy tenant local.', 404);
+            if (tenant.status !== 'active')
+                fail('Cửa hàng đang bị tạm ngưng; mở khóa trước khi khởi động POS.', 409);
+            if (isRunning(id)) return;
+            const directory = path.join(tenantsDir, id);
+            await stopStale(directory);
+            await ensureHub();
+            if (!(await portFree(tenant.port)))
+                fail(`Cổng ${tenant.port} đang bị chương trình khác dùng.`, 409);
+            const child = spawnNode(
+                'server.js',
+                {
+                    ...process.env,
+                    ...readEnv(tenant.envPath),
+                    // Override inherited/global settings, including legacy tenant.env files.
+                    NKIOT_UPLOADS_DIR: path.join(directory, 'uploads')
+                },
+                directory,
+                'pos.log'
+            );
+            children.set(id, child);
+            fs.writeFileSync(path.join(directory, 'pos.pid'), String(child.pid), { mode: 0o600 });
+            child.once('exit', () => {
+                if (children.get(id) !== child) return;
+                children.delete(id);
+                fs.rmSync(path.join(directory, 'pos.pid'), { force: true });
+            });
+            try {
+                await waitReady(child, tenant.port, `${tenant.host}:${tenant.port}`);
+            } catch (error) {
+                await stopChild(child);
+                throw error;
+            }
+        })();
+        startingTenants.set(id, task);
         try {
-            await waitReady(child, tenant.port, `${tenant.host}:${tenant.port}`);
-        } catch (error) {
-            await stopChild(child);
-            throw error;
+            return await task;
+        } finally {
+            startingTenants.delete(id);
         }
     }
     async function create(input) {
@@ -385,6 +419,7 @@ function createProvisioner({ dataDir, hubUrl = 'http://127.0.0.1:4000' }) {
     async function startAll() {
         const errors = {};
         for (const tenant of list()) {
+            if (tenant.status !== 'active') continue;
             try {
                 await start(tenant.id);
             } catch (error) {
@@ -398,6 +433,7 @@ function createProvisioner({ dataDir, hubUrl = 'http://127.0.0.1:4000' }) {
         return !!child && child.exitCode === null && child.signalCode === null;
     }
     async function stop(id) {
+        if (!validId(id)) fail('Mã tenant không hợp lệ.', 400);
         const child = children.get(id);
         if (child) {
             await stopChild(child);
@@ -427,23 +463,28 @@ function createProvisioner({ dataDir, hubUrl = 'http://127.0.0.1:4000' }) {
             fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n', 'utf8');
         }
 
-        const dbPath = path.join(tenantsDir, id, 'nkiot.db');
-        if (fs.existsSync(dbPath)) {
-            try {
-                const tDb = new DatabaseSync(dbPath);
-                try {
-                    tDb.prepare(
-                        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('tenant_status', ?)"
-                    ).run(status);
-                } finally {
-                    tDb.close();
-                }
-            } catch {}
-        }
-
         if (status === 'suspended' && isRunning(id)) {
             await stop(id);
         }
+
+        const dbPath = path.join(tenantsDir, id, 'nkiot.db');
+        if (fs.existsSync(dbPath)) {
+            const tDb = new DatabaseSync(dbPath);
+            try {
+                tDb.exec('PRAGMA busy_timeout = 5000;');
+                tDb.prepare(
+                    "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('tenant_status', ?)"
+                ).run(status);
+                if (status === 'suspended') {
+                    try {
+                        tDb.prepare('DELETE FROM sessions').run();
+                    } catch {}
+                }
+            } finally {
+                tDb.close();
+            }
+        }
+
         return { success: true, status };
     }
     function resetPassword(id, newPassword) {
@@ -456,6 +497,7 @@ function createProvisioner({ dataDir, hubUrl = 'http://127.0.0.1:4000' }) {
         const hashed = hashPassword(newPassword);
         const tDb = new DatabaseSync(dbPath);
         try {
+            tDb.exec('PRAGMA busy_timeout = 5000;');
             tDb.prepare("UPDATE users SET password = ? WHERE role = 'admin' OR username = ?").run(
                 hashed,
                 tenant.username
@@ -498,10 +540,10 @@ function createProvisioner({ dataDir, hubUrl = 'http://127.0.0.1:4000' }) {
         if (!target) fail('Không tìm thấy cơ sở dữ liệu để sao lưu.', 404);
         const now = new Date();
         const written = [];
-        const plan = [backup.scheduledFilename('daily', now)];
-        // Bản tuần chỉ ghi vào Thứ Hai (UTC) hoặc khi người dùng bấm "Sao lưu ngay" lần đầu trong tuần.
-        if (forceWeekly || now.getUTCDay() === 1) {
-            const weekly = backup.scheduledFilename('weekly', now);
+        const plan = [backup.scheduledFilename('daily', now, { local: true })];
+        // Bản tuần ghi vào Thứ Hai theo giờ địa phương hoặc khi người dùng bấm "Sao lưu ngay".
+        if (forceWeekly || now.getDay() === 1) {
+            const weekly = backup.scheduledFilename('weekly', now, { local: true });
             if (forceWeekly || !fs.existsSync(path.join(target.dir, weekly.name)))
                 plan.push(weekly);
         }
@@ -537,6 +579,7 @@ function createProvisioner({ dataDir, hubUrl = 'http://127.0.0.1:4000' }) {
         const backupFilePath = path.join(backupDir, `nkiot-${id}-${timestamp}.db`);
         const tDb = new DatabaseSync(dbPath);
         try {
+            tDb.exec('PRAGMA busy_timeout = 5000;');
             tDb.exec(`VACUUM INTO '${backupFilePath.replace(/'/g, "''")}'`);
         } finally {
             tDb.close();

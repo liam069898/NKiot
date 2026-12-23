@@ -395,8 +395,10 @@ function getOpenProducts(tokenRecord, searchParams) {
         limit > 100
     )
         fail('Trang hoặc giới hạn không hợp lệ.');
-    const min = searchParams.get('min_price'),
-        max = searchParams.get('max_price');
+    const rawMin = searchParams.get('min_price'),
+        rawMax = searchParams.get('max_price');
+    const min = rawMin !== null && rawMin.trim() !== '' ? rawMin.trim() : null;
+    const max = rawMax !== null && rawMax.trim() !== '' ? rawMax.trim() : null;
     if (
         (min !== null && (!Number.isFinite(Number(min)) || Number(min) < 0)) ||
         (max !== null && (!Number.isFinite(Number(max)) || Number(max) < 0))
@@ -424,9 +426,13 @@ function getOpenProducts(tokenRecord, searchParams) {
             if (min === null && max === null) return [p];
             if (!multi || !p.hasImei || !p.imeis?.length)
                 return inPriceRange(Number(p.price)) ? [p] : [];
-            const imeis = p.imeis.filter((serial) =>
-                inPriceRange(p.imeiDetails?.[serial]?.salePrice ?? p.price)
-            );
+            const imeis = p.imeis.filter((serial) => {
+                const detailPrice = p.imeiDetails?.[serial]?.salePrice;
+                const effectivePrice = Number.isSafeInteger(detailPrice)
+                    ? detailPrice
+                    : Number(p.price) || 0;
+                return inPriceRange(effectivePrice);
+            });
             return imeis.length ? [{ ...p, imeis }] : [];
         })
         .sort(
@@ -465,12 +471,14 @@ function resolveOpenMediaFile(id, uploadsDir, tokenRecord) {
     if (!/^[a-f0-9]{64}$/.test(String(id))) return null;
     for (const product of activeProducts(tokenRecord)) {
         const images = Array.isArray(product.images) ? [...product.images] : [];
-        for (const serial of Array.isArray(product.imeis) ? product.imeis : []) {
-            const extra = product.imeiDetails?.[serial]?.images;
-            if (Array.isArray(extra)) images.push(...extra);
+        if (product.hasImei) {
+            for (const serial of Array.isArray(product.imeis) ? product.imeis : []) {
+                const extra = product.imeiDetails?.[serial]?.images;
+                if (Array.isArray(extra)) images.push(...extra);
+            }
         }
         for (const raw of images) {
-            const clean = String(raw || '');
+            const clean = String(raw || '').trim();
             if (!/^\/uploads\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(clean)) continue;
             const filename = clean.slice(9);
             if (mediaId(tokenRecord, filename) !== id) continue;

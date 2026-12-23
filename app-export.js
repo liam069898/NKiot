@@ -454,8 +454,10 @@ function exportTableToCSV(type) {
             .filter((tx) => isAll || (tx.branch || FALLBACK_BRANCH) === currentBranch)
             .filter((tx) => cbDate === 'all' || matchesDateFilter(tx.time, cbDate))
             .filter((tx) => {
-                if (cbFund === 'cash') return (tx.method || '').toLowerCase().includes('tiền mặt');
-                if (cbFund === 'bank') return !(tx.method || '').toLowerCase().includes('tiền mặt');
+                const m = normalizePaymentMethod(tx.method);
+                if (cbFund === 'cash') return m === 'cash';
+                if (cbFund === 'bank') return m === 'transfer';
+                if (cbFund === 'card') return m === 'card';
                 return true;
             })
             .map((tx) => [

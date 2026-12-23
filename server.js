@@ -136,6 +136,15 @@ function sessionUser(req) {
         db.deleteSession(token);
         return null;
     }
+    const tenantStatus = db
+        .getDb()
+        .prepare("SELECT value FROM app_meta WHERE key='tenant_status'")
+        .get()?.value;
+    if (tenantStatus === 'suspended') {
+        sessions.delete(token);
+        db.deleteSession(token);
+        return null;
+    }
     const user = db.readSnapshot().users.find((u) => u.id === session.userId);
     if (!user || user.status !== 'active' || user.password !== session.password) {
         sessions.delete(token);
@@ -390,6 +399,26 @@ async function handler(req, res) {
                 }
                 return json(res, 200, { success: true, ...outcome });
             }
+            // Webhook Telegram Bot: không cần phiên đăng nhập, xác thực bằng X-Telegram-Bot-Api-Secret-Token.
+            if (url.pathname === '/api/telegram/webhook' && req.method === 'POST') {
+                let input;
+                try {
+                    input = await body(req);
+                } catch {
+                    return json(res, 200, { ok: true, handled: false, reason: 'bad_payload' });
+                }
+                const secretHeader = String(req.headers['x-telegram-bot-api-secret-token'] || '');
+                try {
+                    const outcome = await require('./telegram-ai-service').handleWebhook(
+                        input,
+                        secretHeader
+                    );
+                    return json(res, 200, outcome);
+                } catch (error) {
+                    console.error('Webhook Telegram lỗi:', error.message);
+                    return json(res, 200, { ok: true, handled: false, reason: 'internal_error' });
+                }
+            }
             if (req.headers.origin) {
                 let origin;
                 try {
@@ -427,9 +456,15 @@ async function handler(req, res) {
                 }
                 const name =
                     typeof input.username === 'string' ? input.username.trim().toLowerCase() : '';
-                const user = db
-                    .readSnapshot()
-                    .users.find((u) => u.username.toLowerCase() === name || u.phone === name);
+                const user = name
+                    ? db
+                          .readSnapshot()
+                          .users.find(
+                              (u) =>
+                                  u.username.toLowerCase() === name ||
+                                  (Boolean(u.phone) && u.phone === name)
+                          )
+                    : null;
                 if (
                     !user ||
                     user.status !== 'active' ||
@@ -961,6 +996,74 @@ async function handler(req, res) {
                     return json(res, 200, { success: true, config: vtpConfig.saveConfig(input) });
                 }
             }
+            if (url.pathname.startsWith('/api/telegram/')) {
+                auth.requirePermission(user, 'settings');
+                if (user.role !== 'admin')
+                    throw Object.assign(
+                        new Error('Chỉ quản trị viên được cấu hình Trợ lý AI & Telegram.'),
+                        { status: 403 }
+                    );
+                const tgConfig = require('./telegram-ai-config');
+                const tgService = require('./telegram-ai-service');
+                if (url.pathname === '/api/telegram/config' && req.method === 'GET') {
+                    const activeUsers = (db.readSnapshot().users || [])
+                        .filter((u) => u.status === 'active')
+                        .map((u) => ({
+                            id: u.id,
+                            name: u.name,
+                            username: u.username,
+                            role: u.role,
+                            roleName: u.roleName || u.role,
+                            branch: u.branch
+                        }));
+                    return json(res, 200, {
+                        success: true,
+                        config: tgConfig.publicStatus(),
+                        links: tgService.listLinks(user),
+                        users: activeUsers
+                    });
+                }
+                if (url.pathname === '/api/telegram/config' && req.method === 'POST') {
+                    const input = await body(req);
+                    return json(res, 200, {
+                        success: true,
+                        config: tgConfig.saveConfig(input)
+                    });
+                }
+                if (url.pathname === '/api/telegram/webhook-register' && req.method === 'POST') {
+                    const input = await body(req);
+                    const result = await tgService.registerWebhook(user, input);
+                    return json(res, 200, {
+                        success: true,
+                        result,
+                        config: tgConfig.publicStatus()
+                    });
+                }
+                if (url.pathname === '/api/telegram/test-llm' && req.method === 'POST') {
+                    const input = await body(req);
+                    const result = await tgService.testLlmConnection(user, input);
+                    return json(res, 200, { success: true, result });
+                }
+                if (url.pathname === '/api/telegram/pair-code' && req.method === 'POST') {
+                    const input = await body(req);
+                    const pair = tgService.createPairCode(user, input.userId);
+                    return json(res, 201, { success: true, pair });
+                }
+                if (url.pathname === '/api/telegram/unlink' && req.method === 'POST') {
+                    const input = await body(req);
+                    const outcome = tgService.unlinkAccount(user, input.telegramUserId);
+                    return json(res, 200, {
+                        success: true,
+                        ...outcome,
+                        links: tgService.listLinks(user)
+                    });
+                }
+                if (url.pathname === '/api/telegram/send-daily-summary' && req.method === 'POST') {
+                    const input = await body(req);
+                    const outcome = await tgService.sendDailySummary(user, input);
+                    return json(res, 200, { success: true, ...outcome });
+                }
+            }
             if (url.pathname === '/api/vtp/services' && req.method === 'POST') {
                 auth.requirePermission(user, 'shipping');
                 const input = await body(req);
@@ -1363,6 +1466,7 @@ if (require.main === module) {
         stopping = true;
         console.log(`NKiot nhận ${signal}; đang dừng an toàn.`);
         hub.stopSync();
+        require('./delivery-service').stopDelivery();
         server.close((error) => {
             if (error) console.error(error);
             db.closeDb();

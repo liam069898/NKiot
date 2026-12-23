@@ -145,6 +145,7 @@ function getDb() {
 function initDb(file = process.env.NKIOT_HUB_DB_PATH || path.join(__dirname, 'hub.db')) {
     if (db) closeDb();
     db = new DatabaseSync(file);
+    db.exec('PRAGMA busy_timeout = 5000;');
     db.exec('SELECT 1;');
     try {
         db.exec('PRAGMA journal_mode = WAL;');

@@ -446,6 +446,15 @@ function switchView(viewName) {
     toggleMobileSidebar(false);
 
     if (viewName === 'pos' || viewName === 'posDelivery') {
+        if (getCurrentBranch() === ALL_BRANCHES) {
+            const branches = KVStore.data?.branches || [];
+            const fallbackBranch =
+                (branches.find((b) => b.isDefault) || branches[0])?.name || FALLBACK_BRANCH;
+            if (!KVStore.data.settings) KVStore.data.settings = {};
+            KVStore.data.settings.branch = fallbackBranch;
+            sessionStorage.setItem('minikiot_branch', fallbackBranch);
+            renderBranchSelector();
+        }
         const visibleMgmtView = document.querySelector('.view-container:not(.hidden)');
         if (visibleMgmtView) {
             rememberViewScroll(visibleMgmtView);
@@ -1605,7 +1614,12 @@ async function selectActiveBranch(branchName) {
     }
 
     if (!KVStore.data.settings) KVStore.data.settings = {};
-    if (state.posTabs.some((t) => t.cart.length)) {
+    const allPosTabs = [
+        ...(state.posTabs || []),
+        ...(state._counterTabsBucket?.posTabs || []),
+        ...(state._deliveryTabsBucket?.posTabs || [])
+    ];
+    if (allPosTabs.some((t) => Array.isArray(t.cart) && t.cart.length)) {
         showToast('Hoàn tất hoặc xóa giỏ đang mở trước khi đổi chi nhánh.', 'warning');
         renderBranchSelector();
         return;
@@ -1975,8 +1989,8 @@ function setDashboardDonutMode(mode) {
 
 async function refreshDashboardView() {
     try {
-        if (typeof KVStore?.reload === 'function') {
-            await KVStore.reload();
+        if (typeof KVStore?.fetchFromDatabase === 'function') {
+            await KVStore.fetchFromDatabase();
         }
     } catch {}
     renderDashboard();
@@ -2056,7 +2070,8 @@ function renderDashboardDonut(periodInvoices) {
         let counterCnt = 0;
         let deliveryCnt = 0;
         periodInvoices.forEach((inv) => {
-            const amt = Number(inv.total) || 0;
+            if (inv.status === 'cancelled') return;
+            const amt = Math.max(0, (Number(inv.total) || 0) - (Number(inv.returnedTotal) || 0));
             const isDel = inv.channel === 'delivery' || Boolean(inv.delivery);
             if (isDel) {
                 deliveryAmt += amt;
@@ -3882,7 +3897,8 @@ function settlePosDraft(pending, committed = true) {
     const mode = type === 'sale' ? 'counter' : 'delivery';
     const keys = new Set([
         getPosDraftStorageKey(getCurrentBranch(), mode),
-        getPosDraftStorageKey(pending.envelope.payload?.branch, mode)
+        getPosDraftStorageKey(pending.envelope.payload?.branch, mode),
+        getPosDraftStorageKey(ALL_BRANCHES, mode)
     ]);
     for (const key of keys) {
         const raw = sessionStorage.getItem(key);
@@ -4700,14 +4716,20 @@ function setPosDiscountType(type) {
 function handlePosDiscountInput(val) {
     const curTab = state.posTabs[state.activePosTab];
     const subtotal = curTab.cart.reduce((a, c) => a + posCartItemTotal(c), 0);
-    const num = parseFloat(String(val || '0').replace(/[^\d.]/g, '')) || 0;
     if (posDiscountType === 'percent') {
+        const num =
+            parseFloat(
+                String(val || '0')
+                    .replace(/,/g, '.')
+                    .replace(/[^\d.]/g, '')
+            ) || 0;
         const pct = Math.min(100, Math.max(0, num));
         curTab.discountPercent = pct;
         curTab.discount = Math.round((subtotal * pct) / 100);
     } else {
+        const num = parseInt(String(val || '0').replace(/[^\d]/g, ''), 10) || 0;
         curTab.discountPercent = 0;
-        curTab.discount = Math.min(subtotal, Math.max(0, Math.round(num)));
+        curTab.discount = Math.min(subtotal, Math.max(0, num));
     }
     syncPosAutomaticTender(curTab);
     renderPosScreen();
@@ -4715,8 +4737,12 @@ function handlePosDiscountInput(val) {
 
 // Auto-fill only until the cashier explicitly enters the amount received.
 function syncPosAutomaticTender(tab) {
-    if (tab.tenderEdited || tab.paymentMethod === 'multi') return;
     const subtotal = tab.cart.reduce((sum, item) => sum + posCartItemTotal(item), 0);
+    if (tab.discountPercent > 0) {
+        tab.discount = Math.round((subtotal * tab.discountPercent) / 100);
+    }
+    tab.discount = Math.min(subtotal, Math.max(0, Math.round(Number(tab.discount) || 0)));
+    if (tab.tenderEdited || tab.paymentMethod === 'multi') return;
     tab.customerGiven = Math.max(0, subtotal - (tab.discount || 0));
 }
 function fillPosExactTender() {
@@ -8023,10 +8049,11 @@ function toggleProductRowDetail(code) {
     tbody.querySelectorAll('tr.expand-detail-row').forEach(collapseExpandedRow);
     expandedProductCode = null;
 
-    let parentTr = tbody.querySelector(`tr[data-export-key="${code}"]`);
+    const safeCodeSel = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(code) : code;
+    let parentTr = tbody.querySelector(`tr[data-export-key="${safeCodeSel}"]`);
     if (!parentTr) {
         renderProducts();
-        parentTr = tbody.querySelector(`tr[data-export-key="${code}"]`);
+        parentTr = tbody.querySelector(`tr[data-export-key="${safeCodeSel}"]`);
     }
     if (!parentTr) return;
 
@@ -8216,7 +8243,7 @@ function renderProductDetailHtml(prod) {
                     <div class="flex justify-between"><span class="text-gray-600">Giá vốn bình quân:</span><span class="font-mono font-medium text-gray-900" id="prod-detail-cost">${formatVND(prod.costPrice)} đ</span></div>
                     <div class="flex justify-between"><span class="text-gray-600">Giá bán niêm yết:</span><span class="font-mono font-bold text-[#E04F16]" id="prod-detail-price">${formatVND(prod.price)} đ</span></div>
                     <div class="flex justify-between"><span class="text-gray-600">Tổng tồn hệ thống:</span><span class="font-mono font-bold ${isLow ? 'text-rose-600' : 'text-emerald-700'}" id="prod-detail-stock">${prod.stock} ${escapeHTML(prod.unit || 'Chiếc')}</span></div>
-                    <div class="flex justify-between"><span class="text-gray-600">Định mức tối thiểu:</span><span class="text-gray-700" id="prod-detail-min-stock-info">${minStock > 0 ? minStock + ' ' + (prod.unit || 'Chiếc') : 'Không cài đặt'}</span></div>
+                    <div class="flex justify-between"><span class="text-gray-600">Định mức tối thiểu:</span><span class="text-gray-700" id="prod-detail-min-stock-info">${minStock > 0 ? minStock + ' ' + escapeHTML(prod.unit || 'Chiếc') : 'Không cài đặt'}</span></div>
                 </div>
 
                 <!-- Cột 3: Phân bổ theo chi nhánh -->
@@ -8256,20 +8283,20 @@ function renderProductDetailHtml(prod) {
                     Mã SKU: <span class="font-mono font-semibold text-gray-600">${escapeHTML(prod.code)}</span>
                 </div>
                 <div class="flex items-center gap-2 flex-wrap">
-                    <button type="button" onclick="editProductFromDetail('${escapeHTML(prod.code)}')" class="px-3 py-1.5 bg-[#FE9F43] hover:bg-blue-700 text-white rounded-lg font-bold text-xs inline-flex items-center gap-1.5 shadow-2xs transition" title="Chỉnh sửa hàng hóa">
+                    <button type="button" onclick="editProductFromDetail('${escapeHTML(escapeJsString(prod.code))}')" class="px-3 py-1.5 bg-[#FE9F43] hover:bg-blue-700 text-white rounded-lg font-bold text-xs inline-flex items-center gap-1.5 shadow-2xs transition" title="Chỉnh sửa hàng hóa">
                         <svg class="size-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
                         <span>Chỉnh sửa</span>
                     </button>
                     ${prod.hasImei && imeis.length ? '<button type="button" id="prod-detail-edit-imei" class="imei-price-link">Thiết lập giá</button>' : ''}
-                    <button type="button" onclick="printBarcodeFromDetail('${escapeHTML(prod.code)}')" class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg font-semibold text-xs inline-flex items-center gap-1.5 transition" title="In tem mã vạch">
+                    <button type="button" onclick="printBarcodeFromDetail('${escapeHTML(escapeJsString(prod.code))}')" class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg font-semibold text-xs inline-flex items-center gap-1.5 transition" title="In tem mã vạch">
                         <svg class="size-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2m-12-4h12v8H6v-8z"/></svg>
                         <span>In mã</span>
                     </button>
-                    <button type="button" id="prod-detail-share-btn" onclick="openShareFromProductDetail('${escapeHTML(prod.code)}')" class="px-3 py-1.5 ${isShared ? 'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300' : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'} border rounded-lg font-semibold text-xs inline-flex items-center gap-1.5 transition" title="Chia sẻ hoặc quản lý trên kho chung">
+                    <button type="button" id="prod-detail-share-btn" onclick="openShareFromProductDetail('${escapeHTML(escapeJsString(prod.code))}')" class="px-3 py-1.5 ${isShared ? 'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300' : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'} border rounded-lg font-semibold text-xs inline-flex items-center gap-1.5 transition" title="Chia sẻ hoặc quản lý trên kho chung">
                         <svg class="size-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
                         <span>Kho chung</span>
                     </button>
-                    <button type="button" onclick="deleteProductFromDetail('${escapeHTML(prod.code)}')" class="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg font-semibold text-xs inline-flex items-center gap-1.5 transition" title="Xóa hàng hóa">
+                    <button type="button" onclick="deleteProductFromDetail('${escapeHTML(escapeJsString(prod.code))}')" class="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg font-semibold text-xs inline-flex items-center gap-1.5 transition" title="Xóa hàng hóa">
                         <svg class="size-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
                         <span>Xóa</span>
                     </button>
@@ -9997,9 +10024,12 @@ async function saveProductFromModal(e) {
     const barcode = document.getElementById('prod-barcode').value.trim();
     const hasImei = Boolean(document.getElementById('prod-has-imei')?.checked);
 
-    const condition = document.getElementById('prod-condition')?.value || 'new';
-    const conditionDetail = document.getElementById('prod-condition-detail')?.value?.trim() || '';
-    const description = document.getElementById('prod-description')?.value?.trim() || '';
+    const conditionEl = document.getElementById('prod-condition');
+    const conditionDetailEl = document.getElementById('prod-condition-detail');
+    const descriptionEl = document.getElementById('prod-description');
+    const condition = conditionEl ? conditionEl.value || 'new' : 'new';
+    const conditionDetail = conditionDetailEl ? conditionDetailEl.value.trim() : '';
+    const description = descriptionEl ? descriptionEl.value.trim() : '';
     const videoUrl =
         currentProductVideoUrl || document.getElementById('prod-video-url')?.value?.trim() || '';
     const images = Array.isArray(currentProductImages) ? [...currentProductImages] : [];
@@ -10033,12 +10063,11 @@ async function saveProductFromModal(e) {
     }
 
     if (idx >= 0) {
-        const currentImeis = KVStore.data.products[idx].imeis || [];
-        const productBranch = KVStore.data.products[idx].branch || effectiveBranch;
+        const existingProd = KVStore.data.products[idx];
+        const currentImeis = existingProd.imeis || [];
+        const productBranch = existingProd.branch || effectiveBranch;
         const applyImeiPrice = Boolean(document.getElementById('prod-sync-imei-price')?.checked);
-        let nextImeiDetails = KVStore.data.products[idx].imeiDetails
-            ? { ...KVStore.data.products[idx].imeiDetails }
-            : {};
+        let nextImeiDetails = existingProd.imeiDetails ? { ...existingProd.imeiDetails } : {};
         if (applyImeiPrice && currentImeis.length) {
             for (const serial of currentImeis)
                 nextImeiDetails[serial] = {
@@ -10047,9 +10076,9 @@ async function saveProductFromModal(e) {
                 };
         }
         // Khi chỉnh sửa sản phẩm có sẵn, giữ nguyên số tồn kho thực tế (điều chỉnh qua nhập hàng/kiểm kho)
-        stock = KVStore.data.products[idx].stock;
+        stock = existingProd.stock;
         KVStore.data.products[idx] = {
-            ...KVStore.data.products[idx],
+            ...existingProd,
             name,
             category,
             costPrice,
@@ -10062,9 +10091,11 @@ async function saveProductFromModal(e) {
             hasImei,
             imeis: currentImeis,
             imeiDetails: nextImeiDetails,
-            condition,
-            conditionDetail,
-            description,
+            condition: conditionEl ? condition : existingProd.condition || 'new',
+            conditionDetail: conditionDetailEl
+                ? conditionDetail
+                : existingProd.conditionDetail || '',
+            description: descriptionEl ? description : existingProd.description || '',
             images,
             videoUrl
         };
@@ -10616,7 +10647,7 @@ function renderStocktakeRows() {
                           : 'text-rose-600 font-bold';
                 const varPrefix = item.variance > 0 ? '+' : '';
                 return renderHTML`
-                <tr data-code="${escapeHTML(item.code)}" class="border-b border-gray-100 hover:bg-gray-50/80">
+                <tr data-code="${item.code}" class="border-b border-gray-100 hover:bg-gray-50/80">
                     <td class="py-2 px-3 text-center text-gray-500">${idx + 1}</td>
                     <td class="py-2 px-3 font-mono font-semibold text-[#E04F16]">${item.code}</td>
                     <td class="py-2 px-3 font-medium text-gray-800 leading-snug">${item.name}</td>
@@ -10627,7 +10658,7 @@ function renderStocktakeRows() {
                     </td>
                     <td class="stocktake-diff-cell py-2 px-3 text-right ${varColor}">${varPrefix}${item.variance}</td>
                     <td class="py-2 px-3">
-                        <input type="text" value="${(item.reason || '').replace(/"/g, '&quot;')}" placeholder="Lý do chênh lệch..." onchange="onStocktakeReasonChange('${item.code}', this.value)" class="w-full border border-gray-200 rounded px-2 py-1 text-[12px] focus:border-[#FE9F43] focus:outline-none">
+                        <input type="text" value="${item.reason || ''}" placeholder="Lý do chênh lệch..." onchange="onStocktakeReasonChange('${item.code}', this.value)" class="w-full border border-gray-200 rounded px-2 py-1 text-[12px] focus:border-[#FE9F43] focus:outline-none">
                     </td>
                     <td class="py-2 pr-3 text-center">
                         <button type="button" onclick="removeStocktakeRow('${item.code}')" class="text-rose-500 hover:text-rose-700 font-bold p-1 text-sm leading-none" title="Xóa hàng">✕</button>
@@ -10683,7 +10714,7 @@ function toggleStocktakeRowDetail(id) {
     } else if (focusRowKey) {
         document
             .querySelector(
-                `#stocktake-tbody tr[data-export-key="${CSS.escape ? CSS.escape(focusRowKey) : focusRowKey}"]`
+                `#stocktakes-tbody tr[data-export-key="${CSS.escape ? CSS.escape(focusRowKey) : focusRowKey}"]`
             )
             ?.focus();
     }
@@ -11166,7 +11197,7 @@ function renderTransferRows() {
                 <td class="py-2 px-3 text-right text-gray-700">${formatVND(item.price)} đ</td>
                 <td class="py-2 px-3 text-right font-bold text-gray-900">${formatVND(item.total)} đ</td>
                 <td class="py-2 pr-3 text-center">
-                    <button type="button" onclick="removeTransferRow('${item.code}')" class="text-rose-500 hover:text-rose-700 font-bold p-1" title="Xóa hàng"></button>
+                    <button type="button" onclick="removeTransferRow('${item.code}')" class="text-rose-500 hover:text-rose-700 font-bold p-1 text-sm leading-none" title="Xóa hàng">✕</button>
                 </td>
             </tr>
         `
@@ -11229,7 +11260,7 @@ function toggleTransferRowDetail(id) {
     } else if (focusRowKey) {
         document
             .querySelector(
-                `#transfer-tbody tr[data-export-key="${CSS.escape ? CSS.escape(focusRowKey) : focusRowKey}"]`
+                `#transfers-tbody tr[data-export-key="${CSS.escape ? CSS.escape(focusRowKey) : focusRowKey}"]`
             )
             ?.focus();
     }
@@ -16849,7 +16880,15 @@ function setExchangeItemPrice(code, rawValue) {
     }
     currentExchange.invalidPrices.delete(code);
     if (!currentExchange.prices) currentExchange.prices = new Map();
-    if (parsed === (Number(product.price) || 0)) currentExchange.prices.delete(code);
+    const entry = currentExchange.selected?.get(code);
+    const hasPrivateImeiPrice =
+        product.hasImei &&
+        Array.isArray(entry?.imeis) &&
+        entry.imeis.some((serial) =>
+            Number.isSafeInteger(product.imeiDetails?.[serial]?.salePrice)
+        );
+    if (!hasPrivateImeiPrice && parsed === (Number(product.price) || 0))
+        currentExchange.prices.delete(code);
     else currentExchange.prices.set(code, parsed);
     recalculateExchange();
 }
@@ -16976,8 +17015,9 @@ function collectExchangeItems() {
         if (!qty) continue;
         const row = { code: p.code, qty };
         // Giá đã sửa (nếu có) gửi kèm để backend ghi đúng doanh thu, có kiểm tra quyền.
+        const hasExplicitOverride = currentExchange.prices?.has(p.code);
         const unitPrice = exchangeItemPrice(p);
-        if (unitPrice !== (Number(p.price) || 0)) row.salePrice = unitPrice;
+        if (hasExplicitOverride || unitPrice !== (Number(p.price) || 0)) row.salePrice = unitPrice;
         if (p.hasImei) {
             row.imeis = Array.isArray(entry.imeis) ? [...entry.imeis] : [];
             if (row.imeis.length !== qty) continue;
@@ -21388,7 +21428,87 @@ function resetSettingsLogoToDefault() {
     updateSettingsLogoPreview();
 }
 
-function openSettingsModal() {
+function setStatusPill(el, active, activeText, inactiveText) {
+    if (!el) return;
+    el.textContent = active ? activeText : inactiveText;
+    el.className = active
+        ? 'px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0'
+        : 'px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#F7F7F7] text-[#646B72] border border-[#E6EAED] shrink-0';
+}
+
+function switchSettingsTab(tab = 'general') {
+    const allowed = ['general', 'payment', 'integrations', 'system'];
+    const target = allowed.includes(tab) ? tab : 'general';
+    allowed.forEach((key) => {
+        const panel = document.getElementById(`settings-tab-panel-${key}`);
+        if (panel) panel.classList.toggle('hidden', key !== target);
+        const btn = document.getElementById(`settings-tab-btn-${key}`);
+        if (!btn) return;
+        if (key === target) {
+            btn.className =
+                'settings-tab-btn flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12.5px] font-bold bg-[#FFF6EE] text-[#E04F16] border border-[#FED7AA] whitespace-nowrap transition text-left';
+        } else {
+            btn.className =
+                'settings-tab-btn flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#646B72] hover:text-[#092C4C] hover:bg-white border border-transparent whitespace-nowrap transition text-left';
+        }
+    });
+}
+
+function openBankSettingsFromModal() {
+    closeModalWithCheck('settings-modal');
+    if (typeof switchView === 'function') switchView('bank');
+    if (typeof switchBankTab === 'function') switchBankTab('accounts');
+}
+
+function refreshSettingsStatusBadges() {
+    const s = KVStore.data?.settings || {};
+    const hasVietQr = Boolean(s.bankCode && s.bankAccount);
+    setStatusPill(
+        document.getElementById('set-badge-vietqr'),
+        hasVietQr,
+        'Đã cấu hình',
+        'Chưa cấu hình'
+    );
+
+    const user = typeof getCurrentUser === 'function' ? getCurrentUser() : null;
+    if (!user || user.role !== 'admin' || typeof KVStore?.request !== 'function') return;
+
+    KVStore.request('/api/vtp/config')
+        .then((res) => {
+            setStatusPill(
+                document.getElementById('set-badge-vtp'),
+                Boolean(res?.config?.configured),
+                'Đã kết nối',
+                'Chưa cấu hình'
+            );
+        })
+        .catch(() => {});
+
+    KVStore.request('/api/telegram/config')
+        .then((res) => {
+            const cfg = res?.config || {};
+            setStatusPill(
+                document.getElementById('set-badge-tg'),
+                Boolean(cfg.enabled && cfg.hasBotToken),
+                cfg.botUsername ? `@${cfg.botUsername}` : 'Đang bật',
+                'Chưa bật'
+            );
+        })
+        .catch(() => {});
+
+    KVStore.request('/api/bank/config')
+        .then((res) => {
+            setStatusPill(
+                document.getElementById('set-badge-sepay'),
+                Boolean(res?.config?.configured),
+                'Đã kết nối',
+                'Chưa cấu hình'
+            );
+        })
+        .catch(() => {});
+}
+
+function openSettingsModal(initialTab = 'general') {
     const modal = document.getElementById('settings-modal');
     if (!modal) return;
     const s = KVStore.data.settings;
@@ -21412,8 +21532,10 @@ function openSettingsModal() {
     if (logoTextEl) logoTextEl.value = s.logoText !== undefined ? s.logoText : 'NKiot';
 
     updateSettingsLogoPreview();
+    switchSettingsTab(initialTab);
     modal.classList.remove('hidden');
     captureModalSnapshot('settings-modal');
+    refreshSettingsStatusBadges();
 }
 
 async function saveSettingsFromModal(e) {
@@ -22311,6 +22433,12 @@ function applyUserPermissionsToUI() {
     const navReports = document.getElementById('nav-reports');
     if (navReports) navReports.style.display = hasPermission('reports') ? '' : 'none';
 
+    const navSettings = document.getElementById('nav-settings');
+    if (navSettings) navSettings.style.display = hasPermission('settings') ? '' : 'none';
+
+    const navStaff = document.getElementById('nav-staff');
+    if (navStaff) navStaff.style.display = hasPermission('users') ? '' : 'none';
+
     // Sync RBAC visibility for every item inside sidebar submenus and quick-create popover
     ['hanghoa-mega-menu', 'muahang-mega-menu', 'quick-create-menu'].forEach((menuId) => {
         const menu = document.getElementById(menuId);
@@ -22340,14 +22468,17 @@ function applyUserPermissionsToUI() {
         sales: () => hasPermission('invoices') || hasPermission('shipping'),
         purchases: () => hasPermission('imports') || hasPermission('suppliers'),
         finance: () =>
-            hasPermission('customers') || hasPermission('cashbook') || hasPermission('reports')
+            hasPermission('customers') || hasPermission('cashbook') || hasPermission('reports'),
+        system: () => hasPermission('settings') || hasPermission('users')
     };
     Object.entries(sidebarGroupChecks).forEach(([groupKey, isVisible]) => {
         const show = isVisible();
-        const grp = document.querySelector(`[data-sidebar-group="${groupKey}"]`);
-        if (grp) grp.style.display = show ? '' : 'none';
-        const div = document.querySelector(`[data-sidebar-divider="${groupKey}"]`);
-        if (div) div.style.display = show ? '' : 'none';
+        document.querySelectorAll(`[data-sidebar-group="${groupKey}"]`).forEach((grp) => {
+            grp.style.display = show ? '' : 'none';
+        });
+        document.querySelectorAll(`[data-sidebar-divider="${groupKey}"]`).forEach((div) => {
+            div.style.display = show ? '' : 'none';
+        });
     });
 
     const posNavBtn = document.getElementById('pos-nav-btn');
@@ -22355,6 +22486,9 @@ function applyUserPermissionsToUI() {
 
     const btnSettings = document.getElementById('btn-header-settings');
     if (btnSettings) btnSettings.style.display = hasPermission('settings') ? '' : 'none';
+
+    const btnMenuSettings = document.getElementById('btn-menu-settings');
+    if (btnMenuSettings) btnMenuSettings.style.display = hasPermission('settings') ? '' : 'none';
 
     const btnStaffMgmt = document.getElementById('btn-menu-staff-mgmt');
     if (btnStaffMgmt) btnStaffMgmt.style.display = hasPermission('users') ? '' : 'none';
@@ -23908,6 +24042,25 @@ function openApiTokensModal() {
     loadApiTokensList();
 }
 
+function applyVtpEnvPreset(env) {
+    const el = document.getElementById('vtp-base-url');
+    if (!el) return;
+    el.value =
+        env === 'dev' ? 'https://partnerdev.viettelpost.vn' : 'https://partner.viettelpost.vn';
+    showToast(
+        env === 'dev'
+            ? 'Đã chọn môi trường Thử nghiệm (Sandbox) Viettel Post.'
+            : 'Đã chọn môi trường Thực tế (Production) Viettel Post.',
+        'info'
+    );
+}
+
+async function copyVtpWebhookUrl() {
+    const val = document.getElementById('vtp-webhook-url')?.value || '';
+    if (!val) return;
+    await copyTextToClipboard(val, 'Đã sao chép URL Webhook Viettel Post!');
+}
+
 async function openVtpConfigModal() {
     if (typeof hasPermission === 'function' && !hasPermission('settings')) {
         showToast('Chỉ Quản trị viên mới có quyền cấu hình Viettel Post.', 'error');
@@ -23916,6 +24069,10 @@ async function openVtpConfigModal() {
     const modal = document.getElementById('vtp-config-modal');
     if (!modal) return;
     modal.classList.remove('hidden');
+    const webhookUrlEl = document.getElementById('vtp-webhook-url');
+    if (webhookUrlEl && typeof window !== 'undefined' && window.location?.origin) {
+        webhookUrlEl.value = `${window.location.origin.replace(/\/+$/, '')}/api/vtp/webhook`;
+    }
     document.getElementById('vtp-config-status').textContent = 'Đang tải cấu hình…';
     try {
         const res = await KVStore.request('/api/vtp/config');
@@ -23923,7 +24080,14 @@ async function openVtpConfigModal() {
         document.getElementById('vtp-username').value = res.config?.username || '';
         document.getElementById('vtp-password').value = '';
         document.getElementById('vtp-webhook-secret').value = '';
-        document.getElementById('vtp-config-status').textContent = res.config?.configured
+        const isConfigured = Boolean(res.config?.configured);
+        setStatusPill(
+            document.getElementById('vtp-config-badge'),
+            isConfigured,
+            'Đã kết nối',
+            'Chưa cấu hình'
+        );
+        document.getElementById('vtp-config-status').textContent = isConfigured
             ? 'Đã cấu hình. Để trống mật khẩu/secret nếu không thay đổi.'
             : 'Chưa cấu hình kết nối Viettel Post.';
     } catch (error) {
@@ -23947,18 +24111,356 @@ async function saveVtpConfig(e) {
             password: document.getElementById('vtp-password').value,
             webhookSecret: document.getElementById('vtp-webhook-secret').value
         };
-        await KVStore.request('/api/vtp/config', { method: 'POST', body: JSON.stringify(input) });
+        const res = await KVStore.request('/api/vtp/config', {
+            method: 'POST',
+            body: JSON.stringify(input)
+        });
+        setStatusPill(
+            document.getElementById('vtp-config-badge'),
+            Boolean(res?.config?.configured),
+            'Đã kết nối',
+            'Chưa cấu hình'
+        );
         status.textContent = 'Đã lưu cấu hình Viettel Post.';
         showToast('Đã lưu kết nối Viettel Post.', 'success');
         document.getElementById('vtp-password').value = '';
         document.getElementById('vtp-webhook-secret').value = '';
         captureModalSnapshot('vtp-config-modal');
+        refreshSettingsStatusBadges();
     } catch (error) {
         status.textContent = error.message;
         showToast(error.message, 'error');
     } finally {
         setModalSubmitting('vtp-config-modal', false);
         if (submitBtn) submitBtn.disabled = false;
+    }
+}
+
+const TELEGRAM_AI_PRESETS = {
+    openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+    gemini: {
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+        model: 'gemini-2.5-flash'
+    },
+    deepseek: { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+    groq: { baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
+    openrouter: { baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' },
+    ollama: { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' }
+};
+
+function switchTelegramAiTab(tab = 'config') {
+    const target = tab === 'links' ? 'links' : 'config';
+    ['config', 'links'].forEach((key) => {
+        const panel = document.getElementById(`tg-ai-tab-panel-${key}`);
+        if (panel) panel.classList.toggle('hidden', key !== target);
+        const btn = document.getElementById(`tg-ai-tab-btn-${key}`);
+        if (!btn) return;
+        const active = key === target;
+        btn.classList.toggle('bg-white', active);
+        btn.classList.toggle('text-[#E04F16]', active);
+        btn.classList.toggle('font-bold', active);
+        btn.classList.toggle('shadow-2xs', active);
+        btn.classList.toggle('text-[#646B72]', !active);
+        btn.classList.toggle('font-medium', !active);
+    });
+}
+
+function applyTelegramAiPreset(provider) {
+    const preset = TELEGRAM_AI_PRESETS[provider];
+    if (!preset) return;
+    const baseEl = document.getElementById('tg-ai-llm-base-url');
+    const modelEl = document.getElementById('tg-ai-llm-model');
+    if (baseEl) baseEl.value = preset.baseUrl;
+    if (modelEl) modelEl.value = preset.model;
+    showToast(`Đã điền mẫu cấu hình ${provider.toUpperCase()}.`, 'info');
+}
+
+function updateTelegramWebhookPreview() {
+    const base = (document.getElementById('tg-ai-public-url')?.value || '')
+        .trim()
+        .replace(/\/+$/, '');
+    const preview = document.getElementById('tg-ai-webhook-url');
+    if (preview) preview.value = base ? `${base}/api/telegram/webhook` : '';
+}
+
+async function copyTelegramWebhookUrl() {
+    const val = document.getElementById('tg-ai-webhook-url')?.value || '';
+    if (!val) {
+        showToast('Hãy nhập Domain HTTPS trước khi sao chép.', 'warning');
+        return;
+    }
+    await copyTextToClipboard(val, 'Đã sao chép URL Webhook Telegram!');
+}
+
+function renderTelegramAiLinks(links = []) {
+    const box = document.getElementById('tg-ai-links-list');
+    const countEl = document.getElementById('tg-ai-links-count');
+    const list = Array.isArray(links) ? links : [];
+    if (countEl) countEl.textContent = String(list.length);
+    if (!box) return;
+    if (!list.length) {
+        box.innerHTML = renderHTML`<div class="text-[12px] text-[#646B72] italic p-3 rounded-xl border border-dashed border-[#E6EAED] bg-[#F9FAFB]">Chưa có tài khoản Telegram nào được liên kết.</div>`;
+        return;
+    }
+    const items = list.map(
+        (l) => renderHTML`
+        <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-[#E6EAED] bg-[#F9FAFB]/70">
+            <div class="min-w-0">
+                <div class="font-semibold text-[#092C4C] text-[12.5px]">
+                    ${l.userName}
+                    <span class="text-[#646B72] font-normal">(${l.roleName || l.role})</span>
+                    ${l.telegramUsername ? renderHTML`<span class="ml-1 text-sky-700 font-medium">@${l.telegramUsername}</span>` : ''}
+                </div>
+                <div class="text-[11px] text-[#646B72]">
+                    Chi nhánh: ${l.branch || ''} • TG ID: ${l.telegramUserId}
+                </div>
+            </div>
+            <button
+                type="button"
+                onclick="unlinkTelegramAccount('${l.telegramUserId}')"
+                class="px-2.5 py-1 rounded-lg border border-red-200 bg-white text-red-600 hover:bg-red-50 text-[11.5px] font-semibold transition"
+            >
+                Gỡ liên kết
+            </button>
+        </div>`
+    );
+    box.innerHTML = trustedHTML(items.map(String).join(''));
+}
+
+function formatTelegramConfigStatus(cfg = {}) {
+    const parts = [];
+    parts.push(cfg.enabled ? 'Đang bật' : 'Đang tắt');
+    parts.push(
+        cfg.hasBotToken
+            ? cfg.botUsername
+                ? `Bot: @${cfg.botUsername}`
+                : 'Đã lưu Bot Token'
+            : 'Chưa có Bot Token'
+    );
+    parts.push(cfg.hasLlmApiKey ? 'Đã lưu AI API Key' : 'Chưa có AI API Key');
+    parts.push(cfg.hasWebhookSecret ? 'Đã có Webhook Secret' : 'Chưa có Webhook Secret');
+    return parts.join(' • ');
+}
+
+function updateTelegramStatusBadge(cfg = {}) {
+    const active = Boolean(cfg.enabled && cfg.hasBotToken);
+    setStatusPill(
+        document.getElementById('tg-ai-status-badge'),
+        active,
+        cfg.botUsername ? `@${cfg.botUsername}` : 'Đang bật',
+        cfg.enabled ? 'Thiếu Bot Token' : 'Đang tắt'
+    );
+}
+
+async function openTelegramAiModal(initialTab = 'config') {
+    if (typeof hasPermission === 'function' && !hasPermission('settings')) {
+        showToast('Chỉ Quản trị viên mới có quyền cấu hình Trợ lý AI & Telegram.', 'error');
+        return;
+    }
+    const modal = document.getElementById('telegram-ai-modal');
+    if (!modal) return;
+    switchTelegramAiTab(initialTab);
+    modal.classList.remove('hidden');
+    const status = document.getElementById('tg-ai-config-status');
+    const pairBox = document.getElementById('tg-ai-pair-result');
+    if (pairBox) pairBox.classList.add('hidden');
+    if (status) status.textContent = 'Đang tải cấu hình Trợ lý AI & Telegram…';
+    try {
+        const res = await KVStore.request('/api/telegram/config');
+        const cfg = res.config || {};
+        document.getElementById('tg-ai-enabled').checked = Boolean(cfg.enabled);
+        const defaultOrigin =
+            typeof window !== 'undefined' && window.location?.origin?.startsWith('https://')
+                ? window.location.origin
+                : '';
+        document.getElementById('tg-ai-public-url').value = cfg.publicBaseUrl || defaultOrigin;
+        document.getElementById('tg-ai-bot-token').value = '';
+        document.getElementById('tg-ai-webhook-secret').value = '';
+        document.getElementById('tg-ai-alert-chat-id').value = cfg.alertChatId || '';
+        document.getElementById('tg-ai-alerts-enabled').checked = cfg.alertsEnabled !== false;
+        document.getElementById('tg-ai-llm-base-url').value =
+            cfg.llmBaseUrl || 'https://api.openai.com/v1';
+        document.getElementById('tg-ai-llm-model').value = cfg.llmModel || 'gpt-4o-mini';
+        document.getElementById('tg-ai-llm-api-key').value = '';
+        document.getElementById('tg-ai-allow-write').checked = cfg.allowWriteActions !== false;
+        updateTelegramWebhookPreview();
+        updateTelegramStatusBadge(cfg);
+
+        const userSelect = document.getElementById('tg-ai-pair-user');
+        if (userSelect) {
+            const users = Array.isArray(res.users) ? res.users : [];
+            const opts = users.map(
+                (u) =>
+                    renderHTML`<option value="${u.id}">${u.name} (@${u.username}) — ${u.roleName || u.role}</option>`
+            );
+            userSelect.innerHTML = trustedHTML(opts.map(String).join(''));
+        }
+        renderTelegramAiLinks(res.links || []);
+        if (status) status.textContent = formatTelegramConfigStatus(cfg);
+    } catch (error) {
+        if (status) status.textContent = error.message;
+        showToast(error.message, 'error');
+    } finally {
+        captureModalSnapshot('telegram-ai-modal');
+    }
+}
+
+async function saveTelegramAiConfig(e) {
+    e.preventDefault();
+    if (isModalSubmitting('telegram-ai-modal')) return;
+    const status = document.getElementById('tg-ai-config-status');
+    const submitBtn = document.querySelector('#telegram-ai-form button[type="submit"]');
+    setModalSubmitting('telegram-ai-modal', true);
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+        const input = {
+            enabled: Boolean(document.getElementById('tg-ai-enabled')?.checked),
+            publicBaseUrl: (document.getElementById('tg-ai-public-url')?.value || '').trim(),
+            botToken: document.getElementById('tg-ai-bot-token')?.value || '',
+            webhookSecret: document.getElementById('tg-ai-webhook-secret')?.value || '',
+            alertChatId: (document.getElementById('tg-ai-alert-chat-id')?.value || '').trim(),
+            alertsEnabled: Boolean(document.getElementById('tg-ai-alerts-enabled')?.checked),
+            llmBaseUrl: (document.getElementById('tg-ai-llm-base-url')?.value || '').trim(),
+            llmModel: (document.getElementById('tg-ai-llm-model')?.value || '').trim(),
+            llmApiKey: document.getElementById('tg-ai-llm-api-key')?.value || '',
+            allowWriteActions: Boolean(document.getElementById('tg-ai-allow-write')?.checked)
+        };
+        const res = await KVStore.request('/api/telegram/config', {
+            method: 'POST',
+            body: JSON.stringify(input)
+        });
+        document.getElementById('tg-ai-bot-token').value = '';
+        document.getElementById('tg-ai-webhook-secret').value = '';
+        document.getElementById('tg-ai-llm-api-key').value = '';
+        updateTelegramWebhookPreview();
+        updateTelegramStatusBadge(res.config || {});
+        if (status) status.textContent = formatTelegramConfigStatus(res.config || {});
+        showToast('Đã lưu cấu hình Trợ lý AI & Telegram.', 'success');
+        captureModalSnapshot('telegram-ai-modal');
+        refreshSettingsStatusBadges();
+    } catch (error) {
+        if (status) status.textContent = error.message;
+        showToast(error.message, 'error');
+    } finally {
+        setModalSubmitting('telegram-ai-modal', false);
+        if (submitBtn) submitBtn.disabled = false;
+    }
+}
+
+async function registerTelegramWebhook() {
+    const btn = document.getElementById('tg-ai-register-webhook-btn');
+    const status = document.getElementById('tg-ai-config-status');
+    if (btn) btn.disabled = true;
+    try {
+        const res = await KVStore.request('/api/telegram/webhook-register', {
+            method: 'POST',
+            body: JSON.stringify({
+                publicBaseUrl: (document.getElementById('tg-ai-public-url')?.value || '').trim(),
+                botToken: document.getElementById('tg-ai-bot-token')?.value || ''
+            })
+        });
+        updateTelegramStatusBadge(res.config || {});
+        if (status) status.textContent = formatTelegramConfigStatus(res.config || {});
+        showToast(
+            `Đã đăng ký Webhook cho @${res.result?.botUsername || 'bot'} thành công!`,
+            'success'
+        );
+        refreshSettingsStatusBadges();
+    } catch (error) {
+        if (status) status.textContent = error.message;
+        showToast(error.message, 'error');
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+async function testTelegramLlm() {
+    const btn = document.getElementById('tg-ai-test-llm-btn');
+    const status = document.getElementById('tg-ai-config-status');
+    if (btn) btn.disabled = true;
+    try {
+        const res = await KVStore.request('/api/telegram/test-llm', {
+            method: 'POST',
+            body: JSON.stringify({
+                llmBaseUrl: (document.getElementById('tg-ai-llm-base-url')?.value || '').trim(),
+                llmModel: (document.getElementById('tg-ai-llm-model')?.value || '').trim(),
+                llmApiKey: document.getElementById('tg-ai-llm-api-key')?.value || ''
+            })
+        });
+        const msg = `Kết nối AI thành công (${res.result?.model || ''}): "${res.result?.reply || 'OK'}"`;
+        if (status) status.textContent = msg;
+        showToast(msg, 'success');
+    } catch (error) {
+        if (status) status.textContent = error.message;
+        showToast(error.message, 'error');
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+async function generateTelegramPairCode() {
+    const userId = document.getElementById('tg-ai-pair-user')?.value || '';
+    const box = document.getElementById('tg-ai-pair-result');
+    if (!userId) {
+        showToast('Chọn nhân viên cần liên kết.', 'warning');
+        return;
+    }
+    try {
+        const res = await KVStore.request('/api/telegram/pair-code', {
+            method: 'POST',
+            body: JSON.stringify({ userId })
+        });
+        const pair = res.pair || {};
+        const cmd = `/link ${pair.code}`;
+        if (box) {
+            box.classList.remove('hidden');
+            box.innerHTML = renderHTML`<div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    Gửi lệnh sau cho bot ${pair.botUsername ? renderHTML`<strong>@${pair.botUsername}</strong>` : 'Telegram'} để liên kết <strong>${pair.userName || ''}</strong> (hiệu lực 10 phút):
+                    <div class="mt-1 font-mono font-bold text-[14px] text-gray-900">${cmd}</div>
+                </div>
+                <button
+                    type="button"
+                    onclick="copyTextToClipboard('${cmd}', 'Đã sao chép lệnh /link!')"
+                    class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold text-[12px]"
+                >
+                    Sao chép lệnh
+                </button>
+            </div>`;
+        }
+        showToast('Đã tạo mã liên kết (hiệu lực 10 phút).', 'success');
+    } catch (error) {
+        showToast(error.message, 'error');
+    }
+}
+
+async function unlinkTelegramAccount(telegramUserId) {
+    if (!telegramUserId) return;
+    try {
+        const res = await KVStore.request('/api/telegram/unlink', {
+            method: 'POST',
+            body: JSON.stringify({ telegramUserId })
+        });
+        renderTelegramAiLinks(res.links || []);
+        showToast('Đã gỡ liên kết tài khoản Telegram.', 'success');
+    } catch (error) {
+        showToast(error.message, 'error');
+    }
+}
+
+async function sendTelegramDailySummary() {
+    const btn = document.getElementById('tg-ai-daily-summary-btn');
+    if (btn) btn.disabled = true;
+    try {
+        const res = await KVStore.request('/api/telegram/send-daily-summary', {
+            method: 'POST',
+            body: JSON.stringify({})
+        });
+        showToast(`Đã gửi báo cáo hôm nay tới ${res.sent || 0} chat Telegram.`, 'success');
+    } catch (error) {
+        showToast(error.message, 'error');
+    } finally {
+        if (btn) btn.disabled = false;
     }
 }
 

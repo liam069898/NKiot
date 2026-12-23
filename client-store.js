@@ -360,6 +360,13 @@ const KVStore = {
                   : this.isDbConnected
                     ? 'Đã kết nối máy chủ'
                     : 'Mất kết nối máy chủ. Chưa thể xác nhận giao dịch mới.';
+        const statusBar = document.getElementById('pos-save-status-bar');
+        if (statusBar) {
+            const needsAttention = Boolean(
+                this.user && (pending > 0 || !this.isDbConnected || working)
+            );
+            statusBar.classList.toggle('hidden', !needsAttention);
+        }
         const text = document.getElementById('pos-save-status-text');
         if (text) {
             text.textContent = message;

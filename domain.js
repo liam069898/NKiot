@@ -731,10 +731,13 @@ function importGoods(data, user, input, options = {}) {
         const importedSerials = new Set(p.hasImei || row.hasImei ? imeis : []);
         if (Object.keys(row.imeiDetails || {}).some((serial) => !importedSerials.has(serial)))
             fail('Chi tiết IMEI chỉ được chứa các máy thuộc dòng nhập hàng.');
-        if (!p.hasImei && row.hasImei && p.stock > 0)
-            fail('Cần đối soát hàng đang tồn hoặc lịch sử giao dịch trước khi bật quản lý IMEI.');
-        if (!p.hasImei && row.hasImei && productHasHistory(data, p))
-            fail('Cần đối soát hàng đang tồn hoặc lịch sử giao dịch trước khi bật quản lý IMEI.');
+        if (!p.hasImei && row.hasImei) {
+            const siblings = data.products.filter((other) => other.code === p.code);
+            if (siblings.some((other) => other.stock > 0 || productHasHistory(data, other)))
+                fail(
+                    'Cần đối soát hàng đang tồn hoặc lịch sử giao dịch trước khi bật quản lý IMEI.'
+                );
+        }
         if (p.hasImei || row.hasImei) {
             if (
                 !Array.isArray(imeis) ||
@@ -744,6 +747,11 @@ function importGoods(data, user, input, options = {}) {
             )
                 fail(`IMEI ${p.code} thiếu hoặc trùng.`);
             imeis.forEach((im) => allImeis.add(im));
+            if (!p.hasImei) {
+                for (const other of data.products) {
+                    if (other.code === p.code) other.hasImei = true;
+                }
+            }
             p.hasImei = true;
             p.imeis = (p.imeis || []).concat(imeis);
             for (const serial of imeis) {
@@ -894,18 +902,33 @@ function cancelImport(data, user, input) {
     if (imp.status === 'cancelled') fail('Phiếu nhập đã hủy.', 409);
     if ((data.cashbook || []).some((c) => c.importId === imp.id))
         fail('Phiếu nhập đã có chứng từ hoàn tiền; cần đối soát thủ công.', 409);
+    if (
+        (data.import_returns || []).some(
+            (r) => r.importId === imp.id || r.importCode === imp.code
+        ) ||
+        (data.exchanges || []).some(
+            (ex) => ex.sourceCode === imp.code || ex.exchangeCode === imp.code
+        )
+    )
+        fail('Phiếu nhập đã có chứng từ trả/đổi hàng; cần đối soát thủ công.', 409);
     const br = branchOf(imp);
     branch(data, user, br);
     const importedCodes = new Set((imp.items || []).map((row) => row.code));
+    const importedImeis = new Set((imp.items || []).flatMap((row) => row.imeis || []));
+    const docAfterImport = (doc) =>
+        (typeof doc.createdAt === 'string' && doc.createdAt > imp.createdAt) ||
+        (typeof doc.receivedAt === 'string' && doc.receivedAt > imp.createdAt);
     const touchesImport = (doc) =>
         doc !== imp &&
-        typeof doc.createdAt === 'string' &&
-        doc.createdAt > imp.createdAt &&
+        docAfterImport(doc) &&
         (doc.items || []).some((row) => importedCodes.has(row.code));
+    const touchesImportedImei = (doc) =>
+        importedImeis.size > 0 &&
+        (doc.items || []).some((row) => (row.imeis || []).some((im) => importedImeis.has(im)));
     // Hàng đã bán phải được trả (hoặc hủy hóa đơn) trước; khi hóa đơn đã trả hết thì
     // cặp bán/trả đã triệt tiêu nên không còn chặn hủy phiếu nhập.
     const laterInvoices = (data.invoices || []).filter(
-        (inv) => branchOf(inv) === br && touchesImport(inv)
+        (inv) => branchOf(inv) === br && (touchesImport(inv) || touchesImportedImei(inv))
     );
     const unsettled = unsettledImportSales(data, laterInvoices, importedCodes);
     if (unsettled.length) {
@@ -921,7 +944,7 @@ function cancelImport(data, user, input) {
     }
     const laterInvoiceCodes = new Set(laterInvoices.map((inv) => inv.code));
     if (
-        ['imports', 'stocktakes'].some((table) =>
+        ['imports', 'stocktakes', 'import_returns'].some((table) =>
             (data[table] || []).some((doc) => branchOf(doc) === br && touchesImport(doc))
         ) ||
         // Phiếu trả của hóa đơn bán sau phiếu nhập là chứng từ đảo hợp lệ; phiếu trả của
@@ -1326,6 +1349,9 @@ function transfer(data, user, input) {
         seen.add(row.code);
         const p = product(data, row.code, from),
             qty = quantity(row.qty);
+        const dest = data.products.find((pr) => pr.code === p.code && branchOf(pr) === to);
+        if (dest && !!dest.hasImei !== !!p.hasImei)
+            fail('Kiểu quản lý serial không khớp giữa hai kho.', 409);
         const imeis = takeStock(p, qty, row.imeis);
         return {
             code: p.code,
@@ -1547,9 +1573,9 @@ function shareProduct(data, user, input) {
         if (existing.ownerUserId !== user.id && user.role !== 'admin')
             fail('Chỉ chủ sở hữu hoặc quản trị viên mới có thể cập nhật sản phẩm.', 403);
         if (input.wholesalePrice !== undefined)
-            existing.wholesalePrice = Math.max(0, Number(input.wholesalePrice) || 0);
+            existing.wholesalePrice = amount(input.wholesalePrice, 'wholesalePrice');
         if (input.minOrderQty !== undefined)
-            existing.minOrderQty = Math.max(1, Number(input.minOrderQty) || 1);
+            existing.minOrderQty = quantity(input.minOrderQty, 'minOrderQty');
         if (input.note !== undefined) existing.note = String(input.note).slice(0, 500);
         existing.images = Array.isArray(p.images) ? p.images : [];
         existing.videoUrl = p.videoUrl || '';
@@ -1583,10 +1609,11 @@ function shareProduct(data, user, input) {
         unit: p.unit || '',
         barcode: p.barcode || '',
         availability,
-        minOrderQty: Math.max(1, Number(input.minOrderQty) || 1),
+        minOrderQty:
+            input.minOrderQty !== undefined ? quantity(input.minOrderQty, 'minOrderQty') : 1,
         wholesalePrice:
             input.wholesalePrice !== undefined
-                ? Math.max(0, Number(input.wholesalePrice) || 0)
+                ? amount(input.wholesalePrice, 'wholesalePrice')
                 : Number(p.price) || 0,
         note: input.note ? String(input.note).slice(0, 500) : '',
         images: Array.isArray(p.images) ? p.images : [],
@@ -1610,6 +1637,8 @@ function unshareProduct(data, user, input) {
     if (!Array.isArray(data.shared_products)) data.shared_products = [];
     const sp = data.shared_products.find((s) => s.id === input.sharedProductId);
     if (!sp) fail('Không tìm thấy sản phẩm kho chung.');
+    if (!allowedBranches(user, data).includes(sp.ownerBranch))
+        fail('Không có quyền thao tác sản phẩm ở chi nhánh khác.', 403);
     if (sp.ownerUserId !== user.id && user.role !== 'admin')
         fail('Chỉ chủ sở hữu hoặc quản trị viên mới có thể gỡ sản phẩm.', 403);
     sp.status = 'removed';
@@ -1623,12 +1652,15 @@ function updateSharedProduct(data, user, input) {
     if (!Array.isArray(data.shared_products)) data.shared_products = [];
     const sp = data.shared_products.find((s) => s.id === input.sharedProductId);
     if (!sp) fail('Không tìm thấy sản phẩm kho chung.');
+    if (sp.status !== 'active') fail('Sản phẩm kho chung không còn hoạt động.', 409);
+    if (!allowedBranches(user, data).includes(sp.ownerBranch))
+        fail('Không có quyền thao tác sản phẩm ở chi nhánh khác.', 403);
     if (sp.ownerUserId !== user.id && user.role !== 'admin')
         fail('Chỉ chủ sở hữu hoặc quản trị viên mới có thể cập nhật sản phẩm.', 403);
     if (input.wholesalePrice !== undefined)
-        sp.wholesalePrice = Math.max(0, Number(input.wholesalePrice) || 0);
+        sp.wholesalePrice = amount(input.wholesalePrice, 'wholesalePrice');
     if (input.minOrderQty !== undefined)
-        sp.minOrderQty = Math.max(1, Number(input.minOrderQty) || 1);
+        sp.minOrderQty = quantity(input.minOrderQty, 'minOrderQty');
     if (input.note !== undefined) sp.note = String(input.note).slice(0, 500);
     sp.lastSyncAt = new Date().toISOString();
     return sp;
@@ -2115,7 +2147,16 @@ function updateDeliveryOrderStatus(data, user, input) {
     if (input.shipperName !== undefined) order.shipperName = text(input.shipperName, 120).trim();
     if (input.shipperPhone !== undefined) order.shipperPhone = text(input.shipperPhone, 40).trim();
     if (input.shipmentCode !== undefined && text(input.shipmentCode, 100).trim()) {
-        order.shipmentCode = text(input.shipmentCode, 100).trim();
+        const nextCode = text(input.shipmentCode, 100).trim();
+        if (nextCode !== order.shipmentCode) {
+            if (order.carrierType === 'viettelpost' && order.shipmentCode && !order.manualShipment)
+                fail('Không thể đổi mã vận đơn do Viettel Post cấp.', 409);
+            const dup = (data.delivery_orders || []).some(
+                (o) => o.id !== order.id && o.status !== 'cancelled' && o.shipmentCode === nextCode
+            );
+            if (dup) fail(`Mã vận đơn ${nextCode} đã dùng cho đơn giao hàng khác.`, 409);
+            order.shipmentCode = nextCode;
+        }
     }
 
     const metaMap = {
@@ -2509,12 +2550,13 @@ function exchangeImport(data, user, input) {
     );
 
     // 2. Nhập hàng thay thế: cộng kho, chưa ghi nhận công nợ (chốt ở bước 3).
+    const currentSupplierCode = supplier?.code || imp.nccCode;
     const newImp = importGoods(
         data,
         user,
         {
             branch: br,
-            supplierCode: imp.nccCode,
+            supplierCode: currentSupplierCode,
             items: input.exchangeItems,
             paid: 0,
             paymentMethod: method,
@@ -2586,7 +2628,7 @@ function exchangeImport(data, user, input) {
         cashier: user.name || '',
         branch: br,
         supplierId: supplier?.id || imp.supplierId || null,
-        nccCode: imp.nccCode || '',
+        nccCode: currentSupplierCode || '',
         supplierName: newImp.nccName || imp.nccName || '',
         ...docTime
     };
@@ -2604,10 +2646,11 @@ function execute(data, user, type, input) {
             (typeof input[key] !== 'string' || input[key].length > 5000)
         )
             fail(`Trường ${key} không hợp lệ.`);
-    if (input.items !== undefined) {
-        if (!Array.isArray(input.items) || input.items.length > 1000)
-            fail('Danh sách hàng không hợp lệ.');
-        for (const row of input.items) {
+    for (const listKey of ['items', 'returnItems', 'exchangeItems']) {
+        if (input[listKey] === undefined) continue;
+        const list = input[listKey];
+        if (!Array.isArray(list) || list.length > 1000) fail('Danh sách hàng không hợp lệ.');
+        for (const row of list) {
             if (
                 !row ||
                 typeof row !== 'object' ||

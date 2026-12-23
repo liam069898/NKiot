@@ -65,7 +65,7 @@ function generateCode(data, prefix = 'TX') {
 function safeMediaUrl(value) {
     if (typeof value !== 'string' || !value || value.length > 500 || /[\s<>"'`\\\\]/.test(value))
         return '';
-    if (/^\/uploads\/[A-Za-z0-9_.-]+$/.test(value)) return value;
+    if (/^\/uploads\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(value)) return value;
     // Ảnh đối tác đi qua proxy nội bộ /hub-media/<id> (id = sha256 hex, 32 ký tự).
     if (/^\/hub-media\/[a-f0-9]{32}$/.test(value)) return value;
     if (!/^https?:\/\//i.test(value)) return '';

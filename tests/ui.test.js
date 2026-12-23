@@ -5931,22 +5931,23 @@ test('delivery POS renders Viettel Post services as selectable cards', async () 
     } finally {
         w.close();
     }
+});
 
-    test('delivery label size selector drives single and batch printing (A5/A6/A7)', async () => {
-        const dom = browser(),
-            w = dom.window;
-        try {
-            const doc = w.document;
+test('delivery label size selector drives single and batch printing (A5/A6/A7)', async () => {
+    const dom = browser(),
+        w = dom.window;
+    try {
+        const doc = w.document;
 
-            // Mặc định A5
-            assert.equal(w.getDeliveryLabelSize(), 'A5');
+        // Mặc định A5
+        assert.equal(w.getDeliveryLabelSize(), 'A5');
 
-            // Đổi sang A7: lưu lại và cập nhật ô chọn
-            w.setDeliveryLabelSize('A7');
-            assert.equal(w.getDeliveryLabelSize(), 'A7');
-            assert.equal(doc.getElementById('delivery-label-size').value, 'A7');
+        // Đổi sang A7: lưu lại và cập nhật ô chọn
+        w.setDeliveryLabelSize('A7');
+        assert.equal(w.getDeliveryLabelSize(), 'A7');
+        assert.equal(doc.getElementById('delivery-label-size').value, 'A7');
 
-            w.eval(`
+        w.eval(`
             KVStore.data.delivery_orders = [{
                 id:'GH1', code:'GH1', invoiceCode:'HD1', branch:getCurrentBranch(),
                 carrierType:'viettelpost', shipmentCode:'VP1', receiverName:'A',
@@ -5961,39 +5962,39 @@ test('delivery POS renders Viettel Post services as selectable cards', async () 
                 return { success: true, url: 'https://label.example/x', count: 1 };
             };
         `);
-            // Tránh mở tab thật trong jsdom
-            w.open = () => ({ location: { href: '' }, close() {} });
-            try {
-                await w.printDeliveryLabel('GH1');
-                assert.equal(w.eval('window.__lastCall.url'), '/api/vtp/label');
-                assert.equal(w.eval('window.__lastCall.body.size'), 'A7');
-
-                await w.printDeliveryLabelsBatch();
-                assert.equal(w.eval('window.__lastCall.url'), '/api/vtp/label-batch');
-                assert.equal(w.eval('window.__lastCall.body.size'), 'A7');
-            } finally {
-                w.eval('KVStore.request = window.__origRequest;');
-            }
-
-            // Quay lại A6 vẫn nhớ đúng lựa chọn
-            w.setDeliveryLabelSize('A6');
-            assert.equal(w.getDeliveryLabelSize(), 'A6');
-        } finally {
-            w.close();
-        }
-    });
-
-    test('delivery service hint escapes carrier-provided text', async () => {
-        const dom = browser(),
-            w = dom.window;
+        // Tránh mở tab thật trong jsdom
+        w.open = () => ({ location: { href: '' }, close() {} });
         try {
-            const doc = w.document;
-            w.openDeliveryPos();
-            w.setPosDeliveryCarrierType('viettelpost');
-            w.eval(
-                "KVStore.data.settings.address='1 Lê Lợi, Q1';state.posTabs[0].delivery.receiverAddress='2 Lê Lợi, Q1';state.posTabs[0].delivery.weightGram=200;"
-            );
-            w.eval(`
+            await w.printDeliveryLabel('GH1');
+            assert.equal(w.eval('window.__lastCall.url'), '/api/vtp/label');
+            assert.equal(w.eval('window.__lastCall.body.size'), 'A7');
+
+            await w.printDeliveryLabelsBatch();
+            assert.equal(w.eval('window.__lastCall.url'), '/api/vtp/label-batch');
+            assert.equal(w.eval('window.__lastCall.body.size'), 'A7');
+        } finally {
+            w.eval('KVStore.request = window.__origRequest;');
+        }
+
+        // Quay lại A6 vẫn nhớ đúng lựa chọn
+        w.setDeliveryLabelSize('A6');
+        assert.equal(w.getDeliveryLabelSize(), 'A6');
+    } finally {
+        w.close();
+    }
+});
+
+test('delivery service hint escapes carrier-provided text', async () => {
+    const dom = browser(),
+        w = dom.window;
+    try {
+        const doc = w.document;
+        w.openDeliveryPos();
+        w.setPosDeliveryCarrierType('viettelpost');
+        w.eval(
+            "KVStore.data.settings.address='1 Lê Lợi, Q1';state.posTabs[0].delivery.receiverAddress='2 Lê Lợi, Q1';state.posTabs[0].delivery.weightGram=200;"
+        );
+        w.eval(`
             window.__origRequest = KVStore.request;
             KVStore.request = async () => ({
                 success: true,
@@ -6001,33 +6002,25 @@ test('delivery POS renders Viettel Post services as selectable cards', async () 
                 quote: null
             });
         `);
-            try {
-                w.refreshPosVtpServices();
-                await new Promise((resolve) => setTimeout(resolve, 30));
-                const hint = doc.getElementById('pos-dlv-service-hint');
-                assert.equal(
-                    hint.querySelector('img'),
-                    null,
-                    'không được chèn HTML từ dữ liệu hãng'
-                );
-                assert.match(
-                    hint.textContent,
-                    /<img src=x/,
-                    'phải hiển thị nguyên văn dưới dạng chữ'
-                );
-            } finally {
-                w.eval('KVStore.request = window.__origRequest;');
-            }
-        } finally {
-            w.close();
-        }
-    });
-
-    test('delivery and invoice detail show the Viettel Post carrier fee', () => {
-        const dom = browser(),
-            w = dom.window;
         try {
-            w.eval(`
+            w.refreshPosVtpServices();
+            await new Promise((resolve) => setTimeout(resolve, 30));
+            const hint = doc.getElementById('pos-dlv-service-hint');
+            assert.equal(hint.querySelector('img'), null, 'không được chèn HTML từ dữ liệu hãng');
+            assert.match(hint.textContent, /<img src=x/, 'phải hiển thị nguyên văn dưới dạng chữ');
+        } finally {
+            w.eval('KVStore.request = window.__origRequest;');
+        }
+    } finally {
+        w.close();
+    }
+});
+
+test('delivery and invoice detail show the Viettel Post carrier fee', () => {
+    const dom = browser(),
+        w = dom.window;
+    try {
+        w.eval(`
             KVStore.data.delivery_orders = [{
                 id:'GHF', code:'GHF', invoiceId:'HD1', invoiceCode:'HD1', branch:getCurrentBranch(),
                 carrierType:'viettelpost', carrierName:'Viettel Post', shipmentCode:'VPF',
@@ -6042,27 +6035,27 @@ test('delivery POS renders Viettel Post services as selectable cards', async () 
                 time:new Date().toISOString(), status:'completed', channel:'delivery'
             }];
         `);
-            const dlvHtml = String(
-                w.renderDeliveryDetailHtml(w.eval('KVStore.data.delivery_orders[0]'))
-            );
-            assert.match(dlvHtml, /Cước trả hãng/);
-            assert.match(dlvHtml, /34\.720|34720/);
+        const dlvHtml = String(
+            w.renderDeliveryDetailHtml(w.eval('KVStore.data.delivery_orders[0]'))
+        );
+        assert.match(dlvHtml, /Cước trả hãng/);
+        assert.match(dlvHtml, /34\.720|34720/);
 
-            const invHtml = String(w.renderInvoiceDetailHtml(w.eval('KVStore.data.invoices[0]')));
-            assert.match(invHtml, /Cước trả hãng/, 'chi tiết hóa đơn phải hiện cước trả hãng');
-            assert.match(invHtml, /Vận đơn/, 'chi tiết hóa đơn phải hiện mã vận đơn');
-            assert.match(invHtml, /VPF/);
-            assert.match(invHtml, /34\.720|34720/);
-        } finally {
-            w.close();
-        }
-    });
+        const invHtml = String(w.renderInvoiceDetailHtml(w.eval('KVStore.data.invoices[0]')));
+        assert.match(invHtml, /Cước trả hãng/, 'chi tiết hóa đơn phải hiện cước trả hãng');
+        assert.match(invHtml, /Vận đơn/, 'chi tiết hóa đơn phải hiện mã vận đơn');
+        assert.match(invHtml, /VPF/);
+        assert.match(invHtml, /34\.720|34720/);
+    } finally {
+        w.close();
+    }
+});
 
-    test('unverified manual Viettel Post order shows internal cancel button', () => {
-        const dom = browser(),
-            w = dom.window;
-        try {
-            w.eval(`
+test('unverified manual Viettel Post order shows internal cancel button', () => {
+    const dom = browser(),
+        w = dom.window;
+    try {
+        w.eval(`
             KVStore.data.delivery_orders = [{
                 id:'GHM', code:'GHM', invoiceId:'HD2', invoiceCode:'HD2', branch:getCurrentBranch(),
                 carrierType:'viettelpost', carrierName:'Viettel Post', shipmentCode:'VP-MANUAL',
@@ -6072,92 +6065,89 @@ test('delivery POS renders Viettel Post services as selectable cards', async () 
                 status:'confirmed', createdAt:new Date().toISOString(), items:[]
             }];
         `);
-            const html = String(
-                w.renderDeliveryDetailHtml(w.eval('KVStore.data.delivery_orders[0]'))
-            );
-            assert.match(
-                html,
-                /Chưa xác thực/,
-                'đơn nhập tay chưa xác thực phải hiện nhãn chưa xác thực'
-            );
-            assert.match(
-                html,
-                /Hủy đơn &(?:amp;)? Hoàn kho/,
-                'đơn nhập tay chưa xác thực phải có nút hủy nội bộ'
-            );
-        } finally {
-            w.close();
-        }
-    });
+        const html = String(w.renderDeliveryDetailHtml(w.eval('KVStore.data.delivery_orders[0]')));
+        assert.match(
+            html,
+            /Chưa xác thực/,
+            'đơn nhập tay chưa xác thực phải hiện nhãn chưa xác thực'
+        );
+        assert.match(
+            html,
+            /Hủy đơn &(?:amp;)? Hoàn kho/,
+            'đơn nhập tay chưa xác thực phải có nút hủy nội bộ'
+        );
+    } finally {
+        w.close();
+    }
+});
 
-    test('manual Viettel Post partner builds a synced delivery payload', () => {
-        const dom = browser(),
-            w = dom.window;
-        try {
-            w.eval(
-                'KVStore.data.products[0].hasImei=false;KVStore.data.products[0].imeis=[];KVStore.data.products[0].stock=5;'
-            );
-            w.openDeliveryPos();
-            w.addPosCartItem(w.eval('KVStore.data.products[0]'));
-            w.setPosDeliveryCarrierType('self');
-            w.eval(`
+test('manual Viettel Post partner builds a synced delivery payload', () => {
+    const dom = browser(),
+        w = dom.window;
+    try {
+        w.eval(
+            'KVStore.data.products[0].hasImei=false;KVStore.data.products[0].imeis=[];KVStore.data.products[0].stock=5;'
+        );
+        w.openDeliveryPos();
+        w.addPosCartItem(w.eval('KVStore.data.products[0]'));
+        w.setPosDeliveryCarrierType('self');
+        w.eval(`
             state.posTabs[0].delivery.receiverName='Khách';
             state.posTabs[0].delivery.receiverPhone='0987654321';
             state.posTabs[0].delivery.receiverAddress='Q1, HCM';
             state.posTabs[0].delivery.carrierName='Viettel Post';
             state.posTabs[0].delivery.shipmentCode='157254127143';
         `);
-            w.renderPosScreen();
-            const payload = w.buildPosDeliverySalePayload(
-                w.eval('state.posTabs[0]'),
-                [{ code: 'SP', qty: 1 }],
-                ''
-            );
-            assert.equal(payload.carrierType, 'viettelpost');
-            assert.equal(payload.manualShipment, true);
-            assert.equal(payload.shipmentCode, '157254127143');
-            assert.equal(payload.carrierName, 'Viettel Post');
+        w.renderPosScreen();
+        const payload = w.buildPosDeliverySalePayload(
+            w.eval('state.posTabs[0]'),
+            [{ code: 'SP', qty: 1 }],
+            ''
+        );
+        assert.equal(payload.carrierType, 'viettelpost');
+        assert.equal(payload.manualShipment, true);
+        assert.equal(payload.shipmentCode, '157254127143');
+        assert.equal(payload.carrierName, 'Viettel Post');
 
-            // Thiếu mã vận đơn khi chọn Viettel Post -> chặn
-            w.eval("state.posTabs[0].delivery.shipmentCode=''");
-            w.renderPosScreen();
-            assert.throws(
-                () =>
-                    w.buildPosDeliverySalePayload(
-                        w.eval('state.posTabs[0]'),
-                        [{ code: 'SP', qty: 1 }],
-                        ''
-                    ),
-                /mã vận đơn/i
-            );
+        // Thiếu mã vận đơn khi chọn Viettel Post -> chặn
+        w.eval("state.posTabs[0].delivery.shipmentCode=''");
+        w.renderPosScreen();
+        assert.throws(
+            () =>
+                w.buildPosDeliverySalePayload(
+                    w.eval('state.posTabs[0]'),
+                    [{ code: 'SP', qty: 1 }],
+                    ''
+                ),
+            /mã vận đơn/i
+        );
 
-            // Đối tác khác Viettel Post -> đơn tự giao, vẫn giữ mã đơn ngoài
-            w.eval(`
+        // Đối tác khác Viettel Post -> đơn tự giao, vẫn giữ mã đơn ngoài
+        w.eval(`
             state.posTabs[0].delivery.carrierName='GHN';
             state.posTabs[0].delivery.shipmentCode='GH123';
             document.getElementById('pos-dlv-carrier-name').value='GHN';
             document.getElementById('pos-dlv-shipment-code').value='GH123';
         `);
-            const self = w.buildPosDeliverySalePayload(
-                w.eval('state.posTabs[0]'),
-                [{ code: 'SP', qty: 1 }],
-                ''
-            );
-            assert.equal(self.carrierType, 'self');
-            assert.equal(self.carrierName, 'GHN');
-            assert.equal(self.shipmentCode, 'GH123');
-            assert.equal(self.manualShipment, undefined);
+        const self = w.buildPosDeliverySalePayload(
+            w.eval('state.posTabs[0]'),
+            [{ code: 'SP', qty: 1 }],
+            ''
+        );
+        assert.equal(self.carrierType, 'self');
+        assert.equal(self.carrierName, 'GHN');
+        assert.equal(self.shipmentCode, 'GH123');
+        assert.equal(self.manualShipment, undefined);
 
-            // Danh sách đối tác có thể thêm mới và nhận diện Viettel Post
-            assert.equal(w.isViettelPostPartner('VIETTEL POST'), true);
-            assert.equal(w.isViettelPostPartner('GHN'), false);
-            const before = w.getDeliveryPartners().length;
-            w.saveDeliveryPartner('Đối tác thử nghiệm');
-            assert.equal(w.getDeliveryPartners().length, before + 1);
-        } finally {
-            w.close();
-        }
-    });
+        // Danh sách đối tác có thể thêm mới và nhận diện Viettel Post
+        assert.equal(w.isViettelPostPartner('VIETTEL POST'), true);
+        assert.equal(w.isViettelPostPartner('GHN'), false);
+        const before = w.getDeliveryPartners().length;
+        w.saveDeliveryPartner('Đối tác thử nghiệm');
+        assert.equal(w.getDeliveryPartners().length, before + 1);
+    } finally {
+        w.close();
+    }
 });
 test('imports list shows a returned badge and the detail renders return history', () => {
     const dom = browser(),

@@ -55,9 +55,12 @@ function validateMedia(record) {
 // Only publish information intended for the partner, never staff notes or sold units.
 function sharedDeviceDetails(product) {
     const result = [];
+    const imeiDetails =
+        product.imeiDetails && typeof product.imeiDetails === 'object' ? product.imeiDetails : {};
     for (const serial of product.imeis || []) {
-        const detail = product.imeiDetails?.[serial];
-        if (!detail) continue;
+        if (!Object.hasOwn(imeiDetails, serial)) continue;
+        const detail = imeiDetails[serial];
+        if (!detail || typeof detail !== 'object') continue;
         const fields = [
             'images',
             'videoUrl',
@@ -66,12 +69,20 @@ function sharedDeviceDetails(product) {
             'description',
             'salePrice'
         ];
-        result.push([
-            serial,
-            Object.fromEntries(
-                fields.filter((k) => Object.hasOwn(detail, k)).map((k) => [k, detail[k]])
-            )
-        ]);
+        const clean = {};
+        for (const k of fields) {
+            if (!Object.hasOwn(detail, k)) continue;
+            if (k === 'images') {
+                clean.images = Array.isArray(detail.images)
+                    ? detail.images.filter((url) => Boolean(safeMediaUrl(url)))
+                    : [];
+            } else if (k === 'videoUrl') {
+                clean.videoUrl = detail.videoUrl ? safeMediaUrl(detail.videoUrl) : '';
+            } else {
+                clean[k] = detail[k];
+            }
+        }
+        result.push([serial, clean]);
     }
     return Object.fromEntries(result);
 }
