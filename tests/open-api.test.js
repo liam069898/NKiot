@@ -246,6 +246,20 @@ test('single-branch Open API filters current units and preserves per-device desc
         assert.equal(restored.description, 'Mô tả chung');
         assert.equal(restored.units[0].description, 'Đủ hộp');
         assert.equal(restored.units[2].description, '');
+        const unitId = restored.units[1].id;
+        const one = await get(`/DH_SEIKO?unitId=${unitId}`);
+        assert.equal(one.price, 6900000);
+        assert.equal(one.salePrice, 6900000);
+        assert.equal(one.productDescription, 'Mô tả chung');
+        assert.equal(one.description, 'Kính đẹp');
+        assert.deepEqual(one.units, [restored.units[1]]);
+        assert.deepEqual(await get(`?unitId=${unitId}`), [one]);
+        assert.deepEqual(await get(`?unitId=${unitId}&max_price=6800000`), []);
+        assert.equal((await get(`/DH_SEIKO?unitId=${restored.units[2].id}`)).description, '');
+        for (const invalid of ['', '***1002', `${unitId}&unitId=${unitId}`]) {
+            const res = await apiRequest(`/api/v1/open/products?unitId=${invalid}`, { headers });
+            assert.equal(res.status, 400);
+        }
         watch.imeis = [];
         watch.stock = 0;
         db.saveAllData(data);
@@ -253,6 +267,11 @@ test('single-branch Open API filters current units and preserves per-device desc
         assert.equal(empty.availability, 'out_of_stock');
         assert.equal(empty.price, 6500000);
         assert.deepEqual(empty.units, []);
+        assert.deepEqual(await get(`?unitId=${unitId}`), []);
+        const sold = await apiRequest(`/api/v1/open/products/DH_SEIKO?unitId=${unitId}`, {
+            headers
+        });
+        assert.equal(sold.status, 404);
     } finally {
         api.deleteToken(admin, key.id);
         db.saveAllData(original);
@@ -415,6 +434,17 @@ test('selected and dynamic branch keys group SKUs and scope product details and 
         assert.equal(singleOffer.description, offer.description);
         assert.equal(grouped.units.length, 2);
         assert.equal(grouped.units.find((u) => u.branchId === 'B2').description, 'Máy kho phụ');
+        const unitId = grouped.units.find((u) => u.branchId === 'B2').id;
+        const lookup = `products/DH_SEIKO?unitId=${unitId}`;
+        const selected = (await get(fixed, lookup)).body.data;
+        assert.equal(selected.description, 'Máy kho phụ');
+        assert.equal(selected.price, 4500000);
+        assert.deepEqual(
+            selected.branches.map((b) => b.id),
+            ['B2']
+        );
+        assert.equal((await get(fixed, `${lookup}&branch=CN01`)).status, 404);
+        assert.equal((await get(single, lookup)).status, 404);
         assert.doesNotMatch(
             JSON.stringify(list),
             /PRIVATE-UNIT-NOTE|B2-1234|SN-SEIKO-999999|costPrice/
@@ -661,4 +691,106 @@ test('open API sanitizes products and media, supports CORS and Bearer auth, reje
         headers: { Authorization: `Bearer ${rawToken}` }
     });
     assert.equal(deniedMedia.status, 401);
+});
+
+test('Open API ignores unpriced (0) sibling branch in SKU summary and supersedes legacy conditionDetail after description edit', async () => {
+    const api = require('../open-api-service');
+    const original = db.getAllData();
+    const admin = original.users.find((u) => u.role === 'admin');
+    const key = api.createToken(admin, {
+        name: 'Multi-branch regression',
+        branchIds: ['B1', 'B2']
+    });
+    const headers = { Authorization: `Bearer ${key.token}` };
+    const get = async (suffix) => {
+        const response = await apiRequest(`/api/v1/open/products${suffix}`, { headers });
+        assert.equal(response.status, 200);
+        return response.body.data;
+    };
+    try {
+        const data = structuredClone(original);
+        const mainBranch = data.products.find((p) => p.code === 'DH_SEIKO');
+        mainBranch.price = 2700000;
+        mainBranch.stock = 1;
+        mainBranch.description = '';
+        mainBranch.conditionDetail = '';
+        mainBranch.imeis = ['8SV011443'];
+        mainBranch.imeiDetails = {
+            '8SV011443': {
+                condition: 'good',
+                conditionDetail: 'Mô tả kiểm định cũ trước khi sửa',
+                description: 'Mô tả mới đã cập nhật sau khi sửa',
+                salePrice: 2690000
+            }
+        };
+        data.products.push({
+            ...mainBranch,
+            id: 'P_OPEN_1_B2',
+            branch: 'Kho Phụ',
+            price: 0,
+            stock: 1,
+            condition: 'like_new',
+            conditionDetail: 'Mô tả kiểm định cũ của kho phụ',
+            description: '',
+            imeis: ['89R086647'],
+            imeiDetails: {
+                '89R086647': {
+                    condition: 'good',
+                    conditionDetail: 'Máy kho phụ chưa đặt giá'
+                }
+            }
+        });
+        db.saveAllData(data);
+
+        // 1. Grouped multi-branch view: unpriced branch (0) must not pull price to 0 or hijack primary/conditionDetail
+        const grouped = await get('/DH_SEIKO');
+        assert.equal(grouped.basePrice, 2700000);
+        assert.equal(grouped.price, 2690000);
+        assert.equal(grouped.salePrice, 2690000);
+        assert.equal(grouped.minPrice, 2690000);
+        assert.equal(grouped.maxPrice, 2690000);
+        assert.equal(grouped.conditionDetail, '');
+        assert.equal(grouped.description, '');
+
+        // Updated unit supersedes legacy conditionDetail on BOTH description and conditionDetail
+        const updatedUnit = grouped.units.find((u) => u.branchId === 'B1');
+        assert.equal(updatedUnit.price, 2690000);
+        assert.equal(updatedUnit.salePrice, 2690000);
+        assert.equal(updatedUnit.description, 'Mô tả mới đã cập nhật sau khi sửa');
+        assert.equal(updatedUnit.conditionDetail, 'Mô tả mới đã cập nhật sau khi sửa');
+
+        // Legacy untouched unit still preserves its conditionDetail on both fields
+        const legacyUnit = grouped.units.find((u) => u.branchId === 'B2');
+        assert.equal(legacyUnit.price, 0);
+        assert.equal(legacyUnit.description, 'Máy kho phụ chưa đặt giá');
+        assert.equal(legacyUnit.conditionDetail, 'Máy kho phụ chưa đặt giá');
+
+        // 2. Filtering by unitId returns the updated price, description, and conditionDetail at top level
+        const byUnit = await get(`/DH_SEIKO?unitId=${updatedUnit.id}`);
+        assert.equal(byUnit.price, 2690000);
+        assert.equal(byUnit.salePrice, 2690000);
+        assert.equal(byUnit.basePrice, 2700000);
+        assert.equal(byUnit.description, 'Mô tả mới đã cập nhật sau khi sửa');
+        assert.equal(byUnit.conditionDetail, 'Mô tả mới đã cập nhật sau khi sửa');
+        assert.equal(byUnit.units.length, 1);
+
+        // 3. Filtering by branch=CN01 also reflects the updated unit on both description and conditionDetail
+        const byBranch = await get('/DH_SEIKO?branch=CN01');
+        assert.equal(byBranch.price, 2690000);
+        assert.equal(byBranch.description, 'Mô tả mới đã cập nhật sau khi sửa');
+        assert.equal(byBranch.conditionDetail, 'Mô tả mới đã cập nhật sau khi sửa');
+
+        // 4. Explicitly cleared description stays empty on BOTH description and conditionDetail
+        mainBranch.imeiDetails['8SV011443'].description = '';
+        mainBranch.conditionDetail = 'Kiểm định cũ cấp sản phẩm';
+        db.saveAllData(data);
+        const cleared = await get('/DH_SEIKO?branch=CN01');
+        assert.equal(cleared.description, '');
+        assert.equal(cleared.conditionDetail, '');
+        assert.equal(cleared.units[0].description, '');
+        assert.equal(cleared.units[0].conditionDetail, '');
+    } finally {
+        api.deleteToken(admin, key.id);
+        db.saveAllData(original);
+    }
 });
