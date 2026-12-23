@@ -715,6 +715,58 @@
                 border-radius: 6px !important;
             }
 
+            /* Telegram workspace: the content scrolls independently of the actions. */
+            #telegram-ai-modal { color:#212b36; font-size:14px; line-height:1.5; }
+            #telegram-ai-modal > div { width:min(100%, 920px); height:min(92dvh, 780px); overflow:hidden !important; }
+            #telegram-ai-modal [hidden] { display:none !important; }
+            #telegram-ai-modal .tg-tabs { display:flex; overflow-x:auto; padding:0 18px; border-bottom:1px solid #e6eaed; flex:none; }
+            #telegram-ai-modal .tg-tabs button { flex:none; padding:0 13px; min-height:48px; font-weight:500; color:#525d69; border-bottom:3px solid transparent; }
+            #telegram-ai-modal .tg-tabs button[aria-selected=true] { color:#092c4c; border-color:#c34b0d; font-weight:650; }
+            #telegram-ai-modal .tg-tabs button:hover { background:#f5f7fa; }
+            #telegram-ai-form { font-size:14px; }
+            #telegram-ai-form [class*='text-[1'] { font-size:13px; }
+            #telegram-ai-form input:not([type=checkbox]), #telegram-ai-form select, #telegram-ai-form textarea { font-size:14px !important; min-height:40px; min-width:0; }
+            #telegram-ai-modal input[type=checkbox] { width:17px; height:17px; flex:none; accent-color:#0d486c; }
+            #telegram-ai-modal button, #telegram-ai-modal summary, #telegram-ai-modal a { min-height:36px; cursor:pointer; }
+            #telegram-ai-modal button:disabled { cursor:not-allowed; opacity:.65; }
+            #telegram-ai-modal :focus-visible { outline:2px solid #166297 !important; outline-offset:2px; }
+            #telegram-ai-modal .tg-tabs button:focus-visible { outline-offset:-3px !important; }
+            #telegram-ai-modal .tg-card { background:white; border:1px solid #dfe5ea; border-radius:12px; padding:18px; min-width:0; overflow-wrap:anywhere; }
+            #telegram-ai-modal .tg-card + .tg-card { margin-top:16px; }
+            #telegram-ai-modal h3, #telegram-ai-modal summary { font-size:15px; font-weight:650; color:#092c4c; }
+            #telegram-ai-modal .tg-row { display:flex; flex-wrap:wrap; gap:8px 14px; justify-content:space-between; align-items:center; padding:12px 0; border-bottom:1px solid #e6eaed; }
+            #telegram-ai-modal .tg-row:last-child { border:0; padding-bottom:0; }
+            #telegram-ai-modal .tg-row > div { flex:1 1 195px; min-width:0; overflow-wrap:anywhere; }
+            #telegram-ai-modal .tg-note { font-size:13px; color:#52606d; margin-top:4px; white-space:pre-line; overflow-wrap:anywhere; }
+            #telegram-ai-modal .tg-btn { display:inline-flex; align-items:center; justify-content:center; padding:7px 14px; border-radius:8px; border:1px solid #d2dae1; font-size:14px; font-weight:600; background:#fff; color:#092c4c; }
+            #telegram-ai-modal .tg-btn:hover { background:#eff4f7; }
+            #telegram-ai-modal .tg-main { color:#fff; background:#092c4c; border-color:#092c4c; }
+            #telegram-ai-modal .tg-main:hover { background:#174769; }
+            #telegram-ai-modal .tg-result:not(:empty) { background:#f5f8fb; padding:14px; border-radius:8px; margin-top:12px; white-space:pre-wrap; overflow-wrap:anywhere; }
+            #telegram-ai-modal .tg-error { color:#a12525; }
+            #telegram-ai-modal .tg-success { color:#16623e; }
+            #tg-ai-analysis-fields:disabled { color:#596570; }
+            #tg-ai-analysis-fields label { min-height:44px; }
+            #tg-ai-config-status { flex:1 1 200px; overflow-wrap:anywhere; font-size:13px; }
+            #tg-ai-status-badge, #tg-ai-links-count { font-size:12px; }
+            #telegram-ai-modal .tg-scroll { flex:1; min-height:0; background:#f6f8fa; padding:20px; overflow-y:auto; overscroll-behavior:contain; }
+            #telegram-ai-modal .tg-mode { display:flex; gap:10px; padding:14px 0; align-items:flex-start; }
+            #telegram-ai-modal .tg-mode input { margin-top:3px; }
+            #telegram-ai-modal .tg-mode strong { display:block; color:#092c4c; }
+            #telegram-ai-modal #tg-ai-test-llm-btn { font-size:14px; }
+            #telegram-ai-modal #tg-ai-register-webhook-btn { background:#085f86; }
+            @media (max-width:640px) {
+                #telegram-ai-modal { padding:0; }
+                #telegram-ai-modal > div { height:100dvh; max-height:100dvh !important; border-radius:0 !important; padding-top:env(safe-area-inset-top); padding-bottom:env(safe-area-inset-bottom); }
+                #telegram-ai-modal .tg-scroll, #telegram-ai-modal .tg-card { padding:14px; }
+                #telegram-ai-modal .tg-tabs { padding:0 6px; }
+                #telegram-ai-modal button, #telegram-ai-modal summary, #telegram-ai-modal a { min-height:44px; min-width:44px; }
+                #telegram-ai-modal #telegram-ai-form input:not([type=checkbox]), #telegram-ai-modal select, #telegram-ai-modal textarea { min-height:44px; font-size:16px !important; }
+                #telegram-ai-modal .tg-footer { padding:8px 14px; }
+                #tg-ai-config-status { max-height:60px; overflow:auto; flex-basis:100%; }
+                #tg-ai-pair-user, #tg-ai-pair-btn { flex-basis:100%; width:100%; }
+                #telegram-ai-modal h2 { font-size:18px; }
+            }
             /* Modal DreamsPOS Crisp Styling */
             .kv-modal {
                 background: rgba(9, 44, 76, 0.45) !important;
@@ -1791,9 +1843,9 @@
                 .kv-modal input:not([type='checkbox']):not([type='radio']),
                 .kv-modal select,
                 .kv-modal textarea,
-                #settings-modal input,
-                #settings-modal select,
-                #settings-modal textarea,
+                #view-settings input,
+                #view-settings select,
+                #view-settings textarea,
                 #login-screen input,
                 .view-container input[type='text'],
                 .view-container input[type='search'],
@@ -2024,6 +2076,67 @@
             #view-reports > div:first-child > div:first-child { flex-wrap: wrap; }
             #view-reports > div:first-child > div:first-child > div { min-width: 0; max-width: 100%; }
             #dash-daily-kpis > button:first-child { background-color: #b44812; }
+            /* The settings workspace shares the page gutters and navigation of Reports. */
+            #view-settings { color:#212b36; font-size:14px; overscroll-behavior:contain; }
+            #view-settings [hidden] { display:none !important; }
+            #view-settings .settings-heading {
+                position:sticky; top:0; z-index:2; background:#f7f7f7; padding-block:4px 12px;
+                display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;
+            }
+            #settings-page-status { color:#97500d; font-size:12px; }
+            #view-settings .settings-actions { display:flex; align-items:center; gap:8px; }
+            #view-settings .settings-actions button {
+                min-height:36px; border-radius:6px; padding:7px 14px; font-size:13px; font-weight:600;
+                border:1px solid #d6dce1; color:#092c4c; background:white;
+            }
+            #view-settings .settings-actions #settings-save { background:#092c4c; border-color:#092c4c; color:white; }
+            #view-settings .settings-actions button:disabled { opacity:.6; cursor:not-allowed; }
+            #view-settings .settings-actions button:enabled:hover { box-shadow:0 0 0 2px #fe9f43; }
+            #settings-form { min-width:0; flex:none; }
+            #settings-form .settings-tabs {
+                display:flex; width:fit-content; max-width:100%; overflow-x:auto; background:#fff;
+                border:1px solid #e6eaed; border-radius:8px; gap:4px; padding:4px; margin-bottom:14px;
+            }
+            #settings-form .settings-tab-btn {
+                display:flex; align-items:center; gap:8px; min-height:34px; flex:none; white-space:nowrap;
+                font-weight:500; font-size:13px; border:0; border-radius:6px; padding:6px 12px; color:#525d69;
+            }
+            #settings-form .settings-tab-btn:hover { background:#f5f7fa; }
+            #settings-form .settings-tab-btn[aria-selected=true] { color:#ab4110; background:#fff3e7; font-weight:650; }
+            #view-settings :focus-visible { outline:2px solid #145784 !important; outline-offset:2px; }
+            #settings-form .settings-tab-panel:not(.hidden) { display:grid; gap:14px; min-width:0; align-items:start; }
+            #settings-form .settings-tab-panel > * { margin:0; min-width:0; }
+            #settings-form .settings-tab-panel > .bg-white, #settings-form .settings-tab-panel button.rounded-xl { border-radius:8px; }
+            #settings-form input[type=text] { height:40px; min-width:0; padding-inline:12px; font-size:14px; border-radius:6px; border-color:#d2dae1; }
+            #settings-form input[readonly] { background:#f5f7fa; }
+            #settings-form label { font-size:13px; font-weight:500; }
+            #settings-form .settings-tab-panel [class*="text-[11"] { font-size:12px; }
+            #settings-form .settings-tab-panel [class*="text-[10"] { font-size:12px; }
+            #settings-form .settings-tab-panel .font-bold:not(#preview-logo-text) { font-size:14px; }
+            #settings-form .settings-tab-panel .truncate { white-space:normal; overflow-wrap:anywhere; }
+            #settings-form .settings-tab-panel .justify-between { flex-wrap:wrap; gap:8px; }
+            #settings-form .settings-tab-panel button { min-width:0; }
+            #settings-form .settings-preview { flex-wrap:wrap; min-width:0; max-width:100%; gap:5px; }
+            #preview-logo-text { overflow-wrap:anywhere; min-width:0; }
+            #settings-form .settings-tab-panel button span[aria-hidden=true] { background:transparent; border:none; color:#36536b; width:24px; height:24px; }
+            #settings-form .settings-tab-panel button span[aria-hidden=true] svg { width:20px; height:20px; }
+            #settings-form #settings-tab-panel-integrations button { justify-content:flex-start; }
+            #settings-form #settings-tab-panel-integrations button > div:first-child { justify-content:space-between; }
+            @media (min-width:1024px) {
+                #settings-tab-panel-general:not(.hidden) { grid-template-columns:minmax(0,2fr) minmax(0,3fr); }
+                #settings-tab-panel-payment:not(.hidden) { grid-template-columns:minmax(0,3fr) minmax(0,2fr); }
+                #settings-tab-panel-general > div:first-child > .grid, #settings-tab-panel-payment > div:nth-child(2) > .grid { grid-template-columns:minmax(0,1fr); }
+            }
+            @media (max-width:767px) {
+                #settings-form .settings-tabs { width:100%; }
+                #view-settings .settings-actions button, #settings-form button { min-height:44px; }
+                #settings-form input[type=text] { height:44px; font-size:16px !important; }
+                #settings-form .settings-tab-btn { min-height:44px; font-size:14px; }
+                #settings-form .settings-tab-panel > .bg-white { padding:14px; }
+                #settings-form .settings-tab-panel > .grid { grid-template-columns:minmax(0,1fr); }
+                #view-settings .settings-actions { flex:1 0 100%; }
+                #view-settings .settings-actions button { flex:1; }
+            }
             :is(#dash-daily-kpis, #dash-finance-kpi-row, #fund-kpis, #report-kpis) .tabular-nums {
                 white-space: normal; overflow-wrap: anywhere; text-overflow: clip; line-height: 1.25;
             }
@@ -2037,7 +2150,7 @@
                 #app-sidebar :is(.nav-btn, .sidebar-sub-btn) { min-height: 44px; }
                 #mobile-sidebar-btn, #dash-refresh-btn { min-width: 44px; min-height: 44px; }
                 #user-menu-wrapper > button > div:first-child { display: none; }
-                #management-layout > header :is(#top-branch-btn, #quick-create-btn, #pos-nav-btn, #header-notification-btn, #btn-header-settings, #user-menu-wrapper > button) {
+                #management-layout > header :is(#top-branch-btn, #quick-create-btn, #pos-nav-btn, #header-notification-btn, #user-menu-wrapper > button) {
                     min-height: 44px; min-width: 44px; justify-content: center;
                 }
                 #view-reports > div:first-child > div:first-child > div:last-child { flex: 1 1 auto; }
@@ -2797,23 +2910,6 @@
                         </div>
                     </div>
 
-                    <button
-                        id="btn-header-settings"
-                        type="button"
-                        onclick="openSettingsModal()"
-                        class="w-8 h-8 rounded-[6px] bg-[#F7F7F7] hover:bg-[#FFF6EE] border border-[#E6EAED] hover:border-[#FED7AA] text-[#646B72] hover:text-[#E04F16] flex items-center justify-center transition flex-shrink-0"
-                        title="Thiết lập hệ thống & Kết nối"
-                        aria-label="Thiết lập hệ thống"
-                    >
-                        <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-                            <path
-                                fill-rule="evenodd"
-                                d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 01-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 01.947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 012.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 012.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 01.947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 01-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 01-2.287-.947zM10 13a3 3 0 100-6 3 3 0 000 6z"
-                                clip-rule="evenodd"
-                            />
-                        </svg>
-                    </button>
-
                     <!-- User Profile Menu -->
                     <div class="relative" id="user-menu-wrapper">
                         <button
@@ -2876,60 +2972,6 @@
                                 </div>
                             </div>
                             <div class="py-1">
-                                <button
-                                    id="btn-menu-settings"
-                                    type="button"
-                                    onclick="
-                                        openSettingsModal();
-                                        toggleUserMenu(false);
-                                    "
-                                    class="w-full text-left px-3 py-2 rounded-[6px] text-[12.5px] font-medium text-[#212B36] hover:bg-[#FFF6EE] hover:text-[#E04F16] transition flex items-center space-x-2"
-                                >
-                                    <svg
-                                        class="w-4 h-4 text-[#FE9F43]"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        viewBox="0 0 24 24"
-                                    >
-                                        <path
-                                            stroke-linecap="round"
-                                            stroke-linejoin="round"
-                                            stroke-width="2"
-                                            d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
-                                        />
-                                        <path
-                                            stroke-linecap="round"
-                                            stroke-linejoin="round"
-                                            stroke-width="2"
-                                            d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                                        />
-                                    </svg>
-                                    <span>Thiết lập hệ thống &amp; Kết nối</span>
-                                </button>
-                                <button
-                                    id="btn-menu-staff-mgmt"
-                                    type="button"
-                                    onclick="
-                                        openStaffModal();
-                                        toggleUserMenu(false);
-                                    "
-                                    class="w-full text-left px-3 py-2 rounded-[6px] text-[12.5px] font-medium text-[#212B36] hover:bg-[#FFF6EE] hover:text-[#E04F16] transition flex items-center space-x-2"
-                                >
-                                    <svg
-                                        class="w-4 h-4 text-[#FE9F43]"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        viewBox="0 0 24 24"
-                                    >
-                                        <path
-                                            stroke-linecap="round"
-                                            stroke-linejoin="round"
-                                            stroke-width="2"
-                                            d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"
-                                        />
-                                    </svg>
-                                    <span>Quản lý nhân viên & Phân quyền</span>
-                                </button>
                                 <button
                                     type="button"
                                     onclick="
@@ -3347,18 +3389,16 @@
                             class="sidebar-divider my-2 border-t border-[#E6EAED]"
                             data-sidebar-divider="system"
                         ></div>
-                        <div class="sidebar-group-title" data-sidebar-group="system">Hệ thống</div>
-                        <div class="space-y-0.5" data-sidebar-group="system">
+                        <div data-sidebar-group="system">
+                            <div class="sidebar-section-hdr">Hệ thống</div>
                             <button
                                 id="nav-settings"
                                 type="button"
-                                onclick="
-                                    openSettingsModal();
-                                    closeMobileSidebar();
-                                "
-                                title="Thiết lập hệ thống & Kết nối"
+                                onclick="switchView('settings')"
+                                aria-controls="view-settings"
+                                title="Thiết lập"
                                 class="nav-btn"
-                                data-perm="settings"
+                                aria-label="Thiết lập"
                             >
                                 <svg
                                     class="nav-icon"
@@ -3380,33 +3420,6 @@
                                     />
                                 </svg>
                                 <span class="sidebar-label">Thiết lập</span>
-                            </button>
-                            <button
-                                id="nav-staff"
-                                type="button"
-                                onclick="
-                                    openStaffModal();
-                                    closeMobileSidebar();
-                                "
-                                title="Quản lý nhân viên & Phân quyền"
-                                class="nav-btn"
-                                data-perm="users"
-                            >
-                                <svg
-                                    class="nav-icon"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    stroke-width="1.9"
-                                    viewBox="0 0 24 24"
-                                    aria-hidden="true"
-                                >
-                                    <path
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
-                                        d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"
-                                    />
-                                </svg>
-                                <span class="sidebar-label">Nhân viên</span>
                             </button>
                         </div>
                     </nav>
@@ -7132,6 +7145,20 @@
                     ></div>
                 </div>
             </main>
+
+            <main id="view-settings" aria-labelledby="settings-page-title"
+                class="view-container hidden flex-1 min-h-0 px-2.5 py-2.5 sm:px-4 sm:py-3 max-w-[1600px] w-full mx-auto overflow-y-auto">
+                <header class="settings-heading">
+                    <div>
+                        <h1 id="settings-page-title" class="text-[17px] sm:text-[18px] font-bold text-gray-900">Thiết lập</h1>
+                        <p id="settings-page-status" role="status"></p>
+                    </div>
+                    <div class="settings-actions">
+                        <button type="button" id="settings-reset" onclick="resetSettingsPage()" disabled>Hủy thay đổi</button>
+                        <button type="submit" form="settings-form" id="settings-save" disabled>Lưu thay đổi</button>
+                    </div>
+                </header>
+            </main>
                 </div>
             </div>
         </div>
@@ -9260,7 +9287,7 @@
                                     <button
                                         type="button"
                                         onclick="
-                                            openSettingsModal();
+                                            openSettingsPage('general');
                                             closeBillCustomModal();
                                         "
                                         class="text-[11px] text-[#E04F16] hover:underline font-medium flex items-center space-x-1"
@@ -9630,7 +9657,7 @@
                                     <button
                                         type="button"
                                         onclick="
-                                            openSettingsModal('payment');
+                                            openSettingsPage('payment');
                                             closeBillCustomModal();
                                         "
                                         class="text-[11px] text-[#E04F16] hover:underline font-medium flex items-center space-x-1"
@@ -10027,6 +10054,19 @@
                                 class="w-full border border-gray-200/85 rounded-xl px-3 py-2 focus:border-[#FE9F43] focus:outline-none"
                             />
                         </div>
+                    </div>
+                    <div>
+                        <label for="prod-description" class="block font-medium text-gray-700 mb-1">Mô tả hàng hóa</label>
+                        <textarea
+                            id="prod-description"
+                            rows="3"
+                            maxlength="5000"
+                            aria-describedby="prod-description-help"
+                            class="w-full border border-gray-200/85 rounded-xl px-3 py-2 focus:border-[#FE9F43] focus:outline-none"
+                        ></textarea>
+                        <p id="prod-description-help" class="text-xs text-gray-600 mt-1">
+                            Mô tả chung được chia sẻ qua API. Để mô tả riêng từng máy, vào Thiết lập giá.
+                        </p>
                     </div>
                     <div>
                         <div class="flex items-center justify-between mb-1">
@@ -12772,92 +12812,16 @@
             </div>
         </div>
 
-        <!-- 5. STORE SETTINGS & INTEGRATIONS CENTER MODAL -->
-        <div
-            id="settings-modal"
-            class="kv-modal hidden fixed inset-0 bg-black/45 backdrop-blur-md z-[100] flex items-center justify-center p-3 sm:p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="settings-modal-title"
-        >
-            <div
-                class="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[92vh] overflow-hidden flex flex-col border border-[#E6EAED]"
-            >
-                <!-- Unified Sticky Header -->
-                <div
-                    class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[#E6EAED] bg-white flex-shrink-0"
-                >
-                    <div class="flex items-center gap-3 min-w-0">
-                        <span
-                            class="w-9 h-9 rounded-xl bg-[#FFF6EE] border border-[#FED7AA] text-[#E04F16] flex items-center justify-center shrink-0"
-                            aria-hidden="true"
-                        >
-                            <svg
-                                class="w-4.5 h-4.5"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2"
-                                viewBox="0 0 24 24"
-                            >
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
-                                />
-                                <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                                />
-                            </svg>
-                        </span>
-                        <div class="min-w-0">
-                            <h2
-                                id="settings-modal-title"
-                                class="font-bold text-[16px] text-[#092C4C] tracking-tight truncate"
-                            >
-                                Thiết lập hệ thống NKiot
-                            </h2>
-                            <p class="text-[12px] text-[#646B72] truncate">
-                                Thông tin cửa hàng, thương hiệu, VietQR, mẫu in và các kết nối mở rộng
-                            </p>
-                        </div>
-                    </div>
-                    <button
-                        type="button"
-                        onclick="closeModalWithCheck('settings-modal')"
-                        aria-label="Đóng"
-                        class="w-8 h-8 rounded-full bg-[#F7F7F7] hover:bg-[#E6EAED] text-[#646B72] hover:text-[#092C4C] flex items-center justify-center transition shrink-0"
-                    >
-                        <svg
-                            class="w-4 h-4"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                        >
-                            <path d="M18 6L6 18M6 6l12 12" />
-                        </svg>
-                    </button>
-                </div>
-
-                <!-- Unified Body: Left Navigation Rail + Tab Content -->
-                <form
-                    id="settings-form"
-                    onsubmit="saveSettingsFromModal(event)"
-                    class="flex-1 min-h-0 flex flex-col overflow-hidden text-[13px]"
-                >
-                    <div class="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
-                        <!-- Navigation Rail -->
+                <form id="settings-form" hidden onsubmit="saveSettingsPage(event)" oninput="updateSettingsActions()" onchange="updateSettingsActions()">
                         <nav
                             aria-label="Danh mục thiết lập"
-                            class="md:w-52 bg-[#F9FAFB] border-b md:border-b-0 md:border-r border-[#E6EAED] p-2.5 flex md:flex-col gap-1 overflow-x-auto md:overflow-y-auto shrink-0 no-scrollbar"
+                            class="settings-tabs" role="tablist" onkeydown="settingsTabKey(event)"
                         >
                             <button
                                 type="button"
                                 id="settings-tab-btn-general"
                                 onclick="switchSettingsTab('general')"
-                                class="settings-tab-btn flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12.5px] font-bold bg-[#FFF6EE] text-[#E04F16] border border-[#FED7AA] whitespace-nowrap transition text-left"
+                                class="settings-tab-btn"
                             >
                                 <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 9l1-5h16l1 5M5 9v11a1 1 0 001 1h12a1 1 0 001-1V9"/></svg>
                                 <span>Cửa hàng &amp; Logo</span>
@@ -12866,7 +12830,7 @@
                                 type="button"
                                 id="settings-tab-btn-payment"
                                 onclick="switchSettingsTab('payment')"
-                                class="settings-tab-btn flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#646B72] hover:text-[#092C4C] hover:bg-white border border-transparent whitespace-nowrap transition text-left"
+                                class="settings-tab-btn"
                             >
                                 <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
                                 <span>Thanh toán &amp; In ấn</span>
@@ -12875,7 +12839,7 @@
                                 type="button"
                                 id="settings-tab-btn-integrations"
                                 onclick="switchSettingsTab('integrations')"
-                                class="settings-tab-btn flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#646B72] hover:text-[#092C4C] hover:bg-white border border-transparent whitespace-nowrap transition text-left"
+                                class="settings-tab-btn"
                             >
                                 <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
                                 <span>Kết nối &amp; Tích hợp</span>
@@ -12884,7 +12848,7 @@
                                 type="button"
                                 id="settings-tab-btn-system"
                                 onclick="switchSettingsTab('system')"
-                                class="settings-tab-btn flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#646B72] hover:text-[#092C4C] hover:bg-white border border-transparent whitespace-nowrap transition text-left"
+                                class="settings-tab-btn"
                             >
                                 <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4"/></svg>
                                 <span>Hệ thống &amp; Dữ liệu</span>
@@ -12892,7 +12856,7 @@
                         </nav>
 
                         <!-- Tab Panels Container -->
-                        <div class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[#F9FAFB]/60 space-y-4">
+                        <div class="settings-panels">
                             <!-- TAB 1: CỬA HÀNG & THƯƠNG HIỆU -->
                             <div id="settings-tab-panel-general" class="settings-tab-panel space-y-4">
                                 <!-- Logo & Brand Card -->
@@ -12914,7 +12878,7 @@
                                                 />
                                             </svg>
                                             <span class="font-bold text-[#092C4C] text-[13.5px]"
-                                                >Logo &amp; Thương hiệu góc trái</span
+                                                >Logo và thương hiệu</span
                                             >
                                         </div>
                                         <button
@@ -12935,7 +12899,7 @@
                                             >Xem trước thanh tiêu đề:</span
                                         >
                                         <div
-                                            class="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#E6EAED]"
+                                            class="settings-preview flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#E6EAED]"
                                         >
                                             <svg
                                                 id="preview-logo-svg"
@@ -12992,7 +12956,7 @@
                                                     <span>Tải ảnh từ máy</span>
                                                 </button>
                                                 <input
-                                                    id="set-logo-file-input"
+                                                    id="set-logo-file-input" data-transient
                                                     type="file"
                                                     accept="image/*"
                                                     class="hidden"
@@ -13079,7 +13043,7 @@
                                                 </button>
                                             </div>
                                             <input
-                                                id="set-branch"
+                                                id="set-branch" readonly data-transient
                                                 type="text"
                                                 class="w-full border border-[#E6EAED] bg-[#F7F7F7] rounded-xl px-3 py-2 focus:outline-none"
                                             />
@@ -13108,12 +13072,12 @@
                                         </div>
                                         <div>
                                             <label class="block text-[12px] font-semibold text-[#212B36] mb-1"
-                                                >Domain link catalog gửi khách</label
+                                                >Tên miền báo giá</label
                                             >
                                             <input
                                                 id="set-catalog-base-url"
                                                 type="text"
-                                                placeholder="https://shop.tenmien.vn"
+                                                placeholder="Để trống để dùng tên miền hiện tại"
                                                 class="w-full border border-[#E6EAED] rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
                                             />
                                         </div>
@@ -13127,9 +13091,6 @@
                                             type="text"
                                             class="w-full border border-[#E6EAED] rounded-xl px-3 py-2 capitalize-input focus:outline-none focus:border-[#FE9F43]"
                                         />
-                                        <p class="text-[11px] text-[#646B72] mt-1">
-                                            Domain catalog chỉ dùng cho link báo giá gửi khách; để trống sẽ dùng domain đang mở NKiot.
-                                        </p>
                                     </div>
                                 </div>
                             </div>
@@ -13231,7 +13192,7 @@
                                         </button>
                                         <button
                                             type="button"
-                                            onclick="openBankSettingsFromModal()"
+                                            onclick="openBankSettingsPage()"
                                             class="flex items-center gap-3 p-3 rounded-xl border border-[#E6EAED] hover:border-[#FE9F43] hover:bg-[#FFF6EE]/60 text-left transition group"
                                         >
                                             <span
@@ -13357,7 +13318,7 @@
                                     <!-- SePay Bank -->
                                     <button
                                         type="button"
-                                        onclick="openBankSettingsFromModal()"
+                                        onclick="openBankSettingsPage()"
                                         class="flex flex-col justify-between gap-2.5 p-3.5 rounded-xl bg-white border border-[#E6EAED] hover:border-[#FE9F43] hover:bg-[#FFF6EE]/40 text-left transition group"
                                         title="Cấu hình đồng bộ giao dịch ngân hàng qua SePay"
                                     >
@@ -13392,16 +13353,14 @@
                                 id="settings-tab-panel-system"
                                 class="settings-tab-panel hidden space-y-3"
                             >
-                                <div class="text-[12px] text-[#646B72]">
-                                    Quản trị nhân sự, chi nhánh, bảo mật tài khoản và sao lưu dữ liệu dự phòng.
+                                <div data-settings-only class="text-[12px] text-[#646B72]">
+                                    Quản lý tài khoản, chi nhánh và sao lưu dữ liệu cửa hàng.
                                 </div>
                                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <button
+                                        id="settings-staff"
                                         type="button"
-                                        onclick="
-                                            closeModalWithCheck('settings-modal');
-                                            openStaffModal();
-                                        "
+                                        onclick="openStaffModal()"
                                         class="flex items-center gap-3 p-3.5 rounded-xl bg-white border border-[#E6EAED] hover:border-[#FE9F43] hover:bg-[#FFF6EE]/40 text-left transition"
                                     >
                                         <span class="w-9 h-9 rounded-xl bg-[#FFF6EE] border border-[#FED7AA] text-[#E04F16] flex items-center justify-center shrink-0" aria-hidden="true">
@@ -13409,7 +13368,7 @@
                                         </span>
                                         <div class="min-w-0">
                                             <div class="text-[12.5px] font-bold text-[#092C4C]">
-                                                Nhân viên &amp; Phân quyền
+                                                Nhân viên &amp; phân quyền
                                             </div>
                                             <div class="text-[11px] text-[#646B72] truncate">
                                                 Tài khoản, vai trò &amp; chi nhánh làm việc
@@ -13417,11 +13376,9 @@
                                         </div>
                                     </button>
                                     <button
+                                        data-settings-only
                                         type="button"
-                                        onclick="
-                                            closeModalWithCheck('settings-modal');
-                                            openBranchModal();
-                                        "
+                                        onclick="openBranchModal()"
                                         class="flex items-center gap-3 p-3.5 rounded-xl bg-white border border-[#E6EAED] hover:border-[#FE9F43] hover:bg-[#FFF6EE]/40 text-left transition"
                                     >
                                         <span class="w-9 h-9 rounded-xl bg-sky-50 border border-sky-200 text-sky-700 flex items-center justify-center shrink-0" aria-hidden="true">
@@ -13437,11 +13394,9 @@
                                         </div>
                                     </button>
                                     <button
+                                        data-settings-only
                                         type="button"
-                                        onclick="
-                                            closeModalWithCheck('settings-modal');
-                                            openChangePasswordModal();
-                                        "
+                                        onclick="openChangePasswordModal()"
                                         class="flex items-center gap-3 p-3.5 rounded-xl bg-white border border-[#E6EAED] hover:border-[#FE9F43] hover:bg-[#FFF6EE]/40 text-left transition"
                                     >
                                         <span class="w-9 h-9 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center shrink-0" aria-hidden="true">
@@ -13457,6 +13412,7 @@
                                         </div>
                                     </button>
                                     <button
+                                        data-settings-only
                                         type="button"
                                         onclick="KVStore.exportJSON()"
                                         class="flex items-center gap-3 p-3.5 rounded-xl bg-white border border-[#E6EAED] hover:border-[#FE9F43] hover:bg-[#FFF6EE]/40 text-left transition"
@@ -13476,34 +13432,7 @@
                                 </div>
                             </div>
                         </div>
-                    </div>
-
-                    <!-- Unified Sticky Footer -->
-                    <div
-                        class="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-[#E6EAED] bg-white flex-shrink-0"
-                    >
-                        <span class="text-[11.5px] text-[#646B72]">
-                            Thay đổi ở Cửa hàng &amp; VietQR được áp dụng khi bấm <strong>Lưu thay đổi</strong>.
-                        </span>
-                        <div class="flex items-center gap-2 ml-auto">
-                            <button
-                                type="button"
-                                onclick="closeModalWithCheck('settings-modal')"
-                                class="glass-btn-secondary px-4 py-2 text-[#212B36] hover:text-[#092C4C] rounded-xl font-medium text-[13px] transition"
-                            >
-                                Đóng
-                            </button>
-                            <button
-                                type="submit"
-                                class="glass-btn-primary px-5 py-2 text-white rounded-xl font-bold text-[13px] transition"
-                            >
-                                Lưu thay đổi
-                            </button>
-                        </div>
-                    </div>
                 </form>
-            </div>
-        </div>
 
         <!-- ========================================== -->
         <!-- MODAL: IN TEM MÃ VẠCH (BARCODE PRINTING) -->
@@ -16947,7 +16876,7 @@
             </div>
         </div>
 
-        <!-- Modal Cấu hình Trợ lý AI & Telegram (OpenAI-compatible + Webhook + Cấp 2) -->
+        <!-- Trung tâm Trợ lý AI & Telegram -->
         <div
             id="telegram-ai-modal"
             class="kv-modal hidden fixed inset-0 bg-black/45 backdrop-blur-md z-[170] flex items-center justify-center p-3 sm:p-4"
@@ -16956,7 +16885,7 @@
             aria-labelledby="telegram-ai-modal-title"
         >
             <div
-                class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full border border-[#E6EAED] max-h-[92vh] overflow-hidden flex flex-col"
+                class="bg-white rounded-2xl shadow-2xl w-full border border-[#E6EAED] overflow-hidden flex flex-col"
             >
                 <!-- Unified Header -->
                 <div
@@ -16985,7 +16914,7 @@
                                 </span>
                             </div>
                             <p class="text-[12px] text-[#646B72] truncate">
-                                Kết nối AI chuẩn OpenAI-compatible &amp; Telegram Webhook HTTPS. Khóa API được mã hóa AES-256-GCM.
+                                Kết nối bot, liên kết nhân viên và quản lý quyền truy cập.
                             </p>
                         </div>
                     </div>
@@ -16999,49 +16928,45 @@
                     </button>
                 </div>
 
-                <!-- Segmented Tab Bar -->
-                <div class="px-5 pt-3 pb-2 bg-[#F9FAFB] border-b border-[#E6EAED] flex-shrink-0">
-                    <div class="inline-flex flex-wrap items-center gap-1 bg-[#F1F5F9] p-1 rounded-xl border border-[#E6EAED] text-[12px]">
-                        <button
-                            type="button"
-                            id="tg-ai-tab-btn-config"
-                            onclick="switchTelegramAiTab('config')"
-                            class="tg-ai-tab-btn px-3.5 py-1.5 rounded-lg bg-white text-[#E04F16] font-bold shadow-2xs transition"
-                        >
-                            Cấu hình Bot &amp; AI
-                        </button>
-                        <button
-                            type="button"
-                            id="tg-ai-tab-btn-links"
-                            onclick="switchTelegramAiTab('links')"
-                            class="tg-ai-tab-btn px-3.5 py-1.5 rounded-lg text-[#646B72] hover:text-[#092C4C] font-medium transition flex items-center gap-1.5"
-                        >
-                            <span>Nhân viên &amp; Báo cáo</span>
-                            <span
-                                id="tg-ai-links-count"
-                                class="px-1.5 py-0.5 rounded-full bg-[#E6EAED] text-[#092C4C] text-[10px] font-bold tabular-nums"
-                                >0</span
-                            >
-                        </button>
-                        <button type="button" id="tg-ai-tab-btn-analysis" onclick="switchTelegramAiTab('analysis')"
-                            class="tg-ai-tab-btn px-3.5 py-1.5 rounded-lg text-[#646B72] hover:text-[#092C4C] font-medium transition">
-                            Quyền dữ liệu · Cấp 3
-                        </button>
-                    </div>
+                <div class="tg-tabs" role="tablist" aria-label="Trợ lý AI và Telegram" onkeydown="telegramTabKey(event)">
+                    <button type="button" id="tg-ai-tab-btn-overview" onclick="switchTelegramAiTab('overview')">Tổng quan</button>
+                    <button type="button" id="tg-ai-tab-btn-config" onclick="switchTelegramAiTab('config')">Kết nối</button>
+                    <button type="button" id="tg-ai-tab-btn-analysis" onclick="switchTelegramAiTab('analysis')">Phân quyền AI</button>
+                    <button type="button" id="tg-ai-tab-btn-links" onclick="switchTelegramAiTab('links')">Liên kết Telegram <span id="tg-ai-links-count">0</span></button>
+                    <button type="button" id="tg-ai-tab-btn-log" onclick="switchTelegramAiTab('log')">Nhật ký</button>
                 </div>
 
                 <form
                     id="telegram-ai-form"
                     onsubmit="saveTelegramAiConfig(event)"
+                    oninput="telegramFormChanged()" onchange="telegramFormChanged()"
                     class="flex-1 min-h-0 flex flex-col overflow-hidden text-[13px]"
                 >
-                    <div class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 bg-[#F9FAFB]/60 space-y-4">
+                    <div id="tg-ai-content" class="tg-scroll" inert>
+                        <div id="tg-ai-tab-panel-overview">
+                            <section class="tg-card">
+                                <div class="tg-row" style="padding-top:0">
+                                    <div><h3>Trạng thái kết nối</h3><p class="tg-note" id="tg-ai-overview-state"></p></div>
+                                    <button type="button" class="tg-btn tg-main" onclick="switchTelegramAiTab('links'); document.getElementById('tg-ai-pair-user').focus()">Tạo mã liên kết</button>
+                                </div>
+                                <div class="tg-row"><div><strong>Telegram Bot</strong><p id="tg-ai-health-bot" class="tg-note" role="status"></p></div><button type="button" class="tg-btn" onclick="checkTelegramConnection('bot',this)" aria-label="Kiểm tra Telegram Bot">Kiểm tra bot</button></div>
+                                <div class="tg-row"><div><strong>Webhook</strong><p id="tg-ai-health-webhook" class="tg-note" role="status"></p></div><button type="button" class="tg-btn" onclick="checkTelegramConnection('webhook',this)">Kiểm tra webhook</button></div>
+                                <div class="tg-row"><div><strong id="tg-ai-model-label">Mô hình AI</strong><p id="tg-ai-health-ai" class="tg-note" role="status"></p></div><button type="button" class="tg-btn" onclick="checkTelegramConnection('ai',this)">Kiểm tra AI</button></div>
+                                <div class="tg-row"><div><strong>Quyền đã lưu</strong><p id="tg-ai-levels" class="tg-note"></p></div><button type="button" class="tg-btn" onclick="switchTelegramAiTab('analysis')">Phân quyền</button></div>
+                            </section>
+                            <section class="tg-card">
+                                <h3><label for="tg-ai-question">Thử phân tích Cấp 3</label></h3>
+                                <p class="tg-note">Dùng dữ liệu thật theo quyền quản trị viên và cấu hình đã lưu. Không gửi Telegram hoặc tạo giao dịch. Câu hỏi và kết quả được chuyển đến nhà cung cấp AI.</p>
+                                <div class="tg-row" style="border:0"><textarea id="tg-ai-question" data-transient rows="2" maxlength="1000" style="flex:1 1 300px" placeholder="Ví dụ: Tìm các đơn bán có hàng nhập từ nhà cung cấp ABC"></textarea><button type="button" id="tg-ai-ask" class="tg-btn" onclick="previewTelegramQuestion(this)">Gửi thử</button></div>
+                                <div role="status" class="tg-result" id="tg-ai-answer"></div>
+                            </section>
+                        </div>
                         <!-- TAB 1: CẤU HÌNH BOT & AI -->
-                        <div id="tg-ai-tab-panel-config" class="space-y-4">
+                        <div id="tg-ai-tab-panel-config" class="hidden space-y-4">
                             <!-- Card 1: Telegram Bot & Webhook -->
                             <div class="p-4 rounded-xl border border-[#E6EAED] bg-white space-y-3">
                                 <div class="flex flex-wrap items-center justify-between gap-2">
-                                    <span class="font-bold text-[#092C4C] text-[13.5px]">1. Telegram Bot &amp; Webhook HTTPS</span>
+                                    <h3>Telegram Bot</h3>
                                     <label class="inline-flex items-center gap-2 cursor-pointer select-none px-2.5 py-1 rounded-lg bg-[#FFF6EE] border border-[#FED7AA]">
                                         <input
                                             id="tg-ai-enabled"
@@ -17052,17 +16977,7 @@
                                     </label>
                                 </div>
 
-                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                    <label class="block">
-                                        <span class="text-[12px] font-semibold text-[#212B36]">Domain HTTPS của NKiot</span>
-                                        <input
-                                            id="tg-ai-public-url"
-                                            type="text"
-                                            oninput="updateTelegramWebhookPreview()"
-                                            placeholder="https://pos.cuahang.vn"
-                                            class="mt-1 w-full border border-[#E6EAED] bg-white rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
-                                        />
-                                    </label>
+                                <div>
                                     <label class="block">
                                         <span class="text-[12px] font-semibold text-[#212B36]">Telegram Bot Token (@BotFather)</span>
                                         <input
@@ -17075,6 +16990,15 @@
                                     </label>
                                 </div>
 
+                                <p class="tg-note">Lưu cấu hình trước khi đăng ký webhook. Đăng ký lại khi đổi bot, tên miền hoặc mã bí mật.</p>
+                                <div class="tg-row" style="border:0">
+                                    <button type="button" class="tg-btn" onclick="checkTelegramConnection('bot',this)">Kiểm tra bot đã lưu</button>
+                                    <button type="button" id="tg-ai-register-webhook-btn" onclick="registerTelegramWebhook()" class="tg-btn tg-main">Đăng ký webhook</button>
+                                </div>
+                                <details class="space-y-3"><summary>Thiết lập nâng cao · Telegram</summary>
+                                <label class="block">Tên miền HTTPS của NKiot
+                                    <input id="tg-ai-public-url" type="text" oninput="updateTelegramWebhookPreview()" placeholder="https://pos.cuahang.vn" class="mt-1 w-full" />
+                                </label>
                                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <label class="block">
                                         <span class="text-[12px] font-semibold text-[#212B36]">Webhook Secret</span>
@@ -17100,6 +17024,7 @@
                                 <div class="flex flex-wrap items-center gap-2">
                                     <input
                                         id="tg-ai-webhook-url"
+                                        aria-label="Địa chỉ webhook"
                                         type="text"
                                         readonly
                                         placeholder="https://domain-cua-ban/api/telegram/webhook"
@@ -17112,15 +17037,8 @@
                                     >
                                         Sao chép URL
                                     </button>
-                                    <button
-                                        type="button"
-                                        id="tg-ai-register-webhook-btn"
-                                        onclick="registerTelegramWebhook()"
-                                        class="px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-semibold text-[12px] transition"
-                                    >
-                                        Đăng ký Webhook
-                                    </button>
                                 </div>
+                                </details>
 
                                 <label class="inline-flex items-center gap-2 cursor-pointer select-none">
                                     <input
@@ -17129,7 +17047,7 @@
                                         class="rounded border-gray-300 text-[#E04F16] focus:ring-[#FE9F43]"
                                     />
                                     <span class="text-[12px] text-[#212B36]">
-                                        Gửi cảnh báo chủ động (Viettel Post 505 / lệch COD / biến động SePay)
+                                        Cho phép gửi báo cáo ngày và cảnh báo giao hàng, COD, SePay
                                     </span>
                                 </label>
                             </div>
@@ -17137,7 +17055,7 @@
                             <!-- Card 2: AI OpenAI-compatible -->
                             <div class="p-4 rounded-xl border border-[#E6EAED] bg-white space-y-3">
                                 <div class="flex flex-wrap items-center justify-between gap-2">
-                                    <span class="font-bold text-[#092C4C] text-[13.5px]">2. Cấu hình AI (Chuẩn OpenAI-compatible)</span>
+                                    <h3>Nhà cung cấp AI</h3>
                                     <div class="flex flex-wrap gap-1">
                                         <button
                                             type="button"
@@ -17185,7 +17103,7 @@
                                 </div>
 
                                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                    <label class="block">
+                                    <details id="tg-ai-base-details"><summary>Thiết lập nâng cao · AI</summary><label class="block">
                                         <span class="text-[12px] font-semibold text-[#212B36]">AI Base URL</span>
                                         <input
                                             id="tg-ai-llm-base-url"
@@ -17193,7 +17111,7 @@
                                             placeholder="https://api.openai.com/v1"
                                             class="mt-1 w-full border border-[#E6EAED] bg-white rounded-xl px-3 py-2 focus:outline-none focus:border-[#FE9F43]"
                                         />
-                                    </label>
+                                    </label></details>
                                     <label class="block">
                                         <span class="text-[12px] font-semibold text-[#212B36]">Model</span>
                                         <input
@@ -17216,22 +17134,18 @@
                                     />
                                 </label>
 
-                                <label class="inline-flex items-start gap-2 cursor-pointer select-none p-2.5 rounded-xl bg-[#F9FAFB] border border-[#E6EAED]">
-                                    <input
-                                        id="tg-ai-allow-write"
-                                        type="checkbox"
-                                        class="mt-0.5 rounded border-gray-300 text-[#E04F16] focus:ring-[#FE9F43]"
-                                    />
-                                    <span class="text-[12px] text-[#212B36] leading-relaxed">
-                                        <strong>Cho phép Cấp 2 (Thao tác ghi có xác nhận 2 bước):</strong> AI được phép đề xuất lập phiếu thu/chi, thu nợ khách, trả nợ NCC, tạo hóa đơn bán, tạo catalog và chỉ lưu sau khi người dùng bấm nút Xác nhận trên Telegram.
-                                    </span>
-                                </label>
+                                <p class="tg-note" id="tg-ai-secrets"></p>
+                                <button type="button" id="tg-ai-test-llm-btn" class="tg-btn" onclick="testTelegramLlm()">Thử kết nối AI</button>
                             </div>
-
-                            <div id="tg-ai-config-status" class="text-[12px] text-[#646B72] px-1"></div>
                         </div>
 
                         <div id="tg-ai-tab-panel-analysis" class="hidden space-y-4">
+                            <section class="tg-card">
+                                <h3>Quyền hoạt động</h3>
+                                <p class="tg-note">Các cấp độc lập với nhau. Bật một cấp không cấp thêm quyền nghiệp vụ cho nhân viên.</p>
+                                <label class="tg-mode"><input type="checkbox" id="tg-ai-allow-read" /><span><strong>Cấp 1 · Tra cứu cơ bản</strong>Tra cứu kho, công nợ, vận đơn, ngân hàng và báo cáo /today.</span></label>
+                                <label class="tg-mode"><input type="checkbox" id="tg-ai-allow-write" /><span><strong>Cấp 2 · Tạo giao dịch</strong>Chỉ lưu phiếu thu chi, thanh toán công nợ, hóa đơn hoặc catalog sau khi người dùng xác nhận trong Telegram.</span></label>
+                            </section>
                             <div class="p-4 rounded-xl border border-[#E6EAED] bg-white space-y-3">
                                 <label class="flex items-center gap-2 cursor-pointer py-2 font-bold text-[#092C4C]">
                                     <input type="checkbox" id="tg-ai-analysis-enabled" onchange="updateTelegramAnalysisFields()"
@@ -17239,19 +17153,21 @@
                                     Bật Cấp 3 — Phân tích chuyên sâu
                                 </label>
                                 <p class="text-[12px] text-[#646B72] leading-relaxed">
-                                    Chỉ đọc trong chat riêng. Người dùng cần quyền Báo cáo và chỉ xem được chi nhánh được cấp. Các lựa chọn này không thay đổi Cấp 1 hoặc quyền tạo giao dịch Cấp 2.
+                                    Chỉ đọc trong chat riêng. Cần quyền Báo cáo và quyền tương ứng bên dưới. Dữ liệu giới hạn theo chi nhánh của nhân viên.
                                 </p>
                                 <fieldset id="tg-ai-analysis-fields" disabled>
                                     <legend class="font-bold text-[#092C4C]">Nhóm phân tích được phép</legend>
                                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2 text-[#212B36]">
                                         <label class="flex items-center gap-2 py-2"><input type="checkbox" value="sales" />Doanh thu, lãi gộp và sản phẩm</label>
-                                        <label class="flex items-center gap-2 py-2"><input type="checkbox" value="staff" />Doanh số theo thu ngân</label>
+                                        <label class="flex items-center gap-2 py-2"><input type="checkbox" value="staff" />Doanh số thu ngân · quyền Nhân viên</label>
                                         <label class="flex items-center gap-2 py-2"><input type="checkbox" value="customers" />Sức mua theo mã khách hàng</label>
                                         <label class="flex items-center gap-2 py-2"><input type="checkbox" value="cash" />Thu chi theo hạng mục</label>
                                         <label class="flex items-center gap-2 py-2"><input type="checkbox" value="inventory" />Tồn kho và gợi ý nhập hàng</label>
                                         <label class="flex items-center gap-2 py-2"><input type="checkbox" value="imei" />Lịch sử IMEI / Serial</label>
                                     </div>
                                 </fieldset>
+                                <label class="tg-mode"><input type="checkbox" id="tg-ai-supplier-sales" /><span><strong>Truy vấn chéo · Nhà cung cấp → Phiếu nhập → Hóa đơn bán</strong>Ví dụ: Tìm các đơn bán có hàng nhập từ nhà cung cấp ABC.</span></label>
+                                <p id="tg-ai-cross-note" class="tg-note" role="status"></p>
                                 <p class="text-[12px] text-[#646B72] leading-relaxed">
                                     Kết quả phân tích được gửi đến nhà cung cấp AI đã cấu hình. NKiot ghi nhật ký truy vấn Cấp 3, không ghi nội dung câu hỏi vào nhật ký này.
                                 </p>
@@ -17263,36 +17179,31 @@
                             <div class="p-4 rounded-xl border border-[#E6EAED] bg-white space-y-3">
                                 <div class="flex flex-wrap items-center justify-between gap-2">
                                     <div>
-                                        <div class="font-bold text-[#092C4C] text-[13.5px]">Liên kết nhân viên NKiot ↔ Telegram</div>
+                                        <h3>Liên kết Telegram</h3>
                                         <p class="text-[11.5px] text-[#646B72]">
                                             Mỗi nhân viên liên kết sẽ kế thừa đúng quyền hạn và chi nhánh được cấp trên NKiot.
                                         </p>
                                     </div>
-                                    <button
-                                        type="button"
-                                        id="tg-ai-daily-summary-btn"
-                                        onclick="sendTelegramDailySummary()"
-                                        class="px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold text-[12px] transition"
-                                    >
-                                        Gửi báo cáo hôm nay
-                                    </button>
                                 </div>
-
+                                <label for="tg-ai-pair-user">Nhân viên NKiot</label>
                                 <div class="flex flex-wrap gap-2">
                                     <select
                                         id="tg-ai-pair-user"
+                                        data-transient onchange="telegramPairChanged()"
                                         class="flex-1 min-w-[200px] border border-[#E6EAED] bg-white rounded-xl px-3 py-2 text-[13px] focus:outline-none focus:border-[#FE9F43]"
                                     ></select>
                                     <button
                                         type="button"
                                         id="tg-ai-pair-btn"
+                                        disabled
                                         onclick="generateTelegramPairCode()"
                                         class="px-4 py-2 rounded-xl bg-[#092C4C] hover:bg-[#0D3B66] text-white font-semibold text-[12.5px] transition"
                                     >
-                                        Tạo mã /link (10 phút)
+                                        Tạo mã liên kết
                                     </button>
                                 </div>
 
+                                <p id="tg-ai-pair-role" class="tg-note" role="status"></p>
                                 <div
                                     id="tg-ai-pair-result"
                                     class="hidden p-3 rounded-xl border border-[#FED7AA] bg-[#FFF6EE] text-[#092C4C] text-[12.5px] space-y-1.5"
@@ -17303,19 +17214,27 @@
                                 <div class="font-bold text-[#092C4C] text-[13px]">Danh sách tài khoản đã liên kết</div>
                                 <div id="tg-ai-links-list" class="space-y-2"></div>
                             </div>
+                            <section class="tg-card">
+                                <h3>Báo cáo hôm nay</h3>
+                                <p class="tg-note">Chỉ gửi vào chat riêng của người có quyền Báo cáo, theo từng chi nhánh được phép. Không gửi vào nhóm cảnh báo.</p>
+                                <div class="tg-row"><label>Chi nhánh <select id="tg-ai-report-branch" data-transient onchange="clearTelegramReport()"></select></label>
+                                <button type="button" id="tg-ai-preview-btn" class="tg-btn" onclick="previewTelegramReport(this)">Xem người nhận</button></div>
+                                <div id="tg-ai-report-preview" role="status" class="tg-result"></div>
+                                <button hidden type="button" id="tg-ai-daily-summary-btn" class="tg-btn tg-main" onclick="sendTelegramDailySummary()">Xác nhận gửi báo cáo</button>
+                            </section>
+                        </div>
+                        <div id="tg-ai-tab-panel-log" class="hidden">
+                            <section class="tg-card">
+                                <div class="tg-row"><div><h3>Nhật ký phân tích Cấp 3</h3><p class="tg-note">Tối đa 200 lượt gần nhất, bao gồm câu hỏi thử. Không lưu câu hỏi hay kết quả chi tiết trong nhật ký này.</p></div><button type="button" class="tg-btn" onclick="loadTelegramLog()">Làm mới</button></div>
+                                <div id="tg-ai-log" role="status"></div>
+                            </section>
                         </div>
                     </div>
 
                     <!-- Unified Sticky Footer -->
-                    <div class="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-[#E6EAED] bg-white flex-shrink-0">
-                        <button
-                            type="button"
-                            id="tg-ai-test-llm-btn"
-                            onclick="testTelegramLlm()"
-                            class="px-3.5 py-2 rounded-xl border border-[#E6EAED] bg-white hover:bg-[#F7F7F7] text-[#092C4C] font-semibold text-[12.5px] transition"
-                        >
-                            Kiểm tra kết nối AI
-                        </button>
+                    <div class="tg-footer flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-[#E6EAED] bg-white flex-shrink-0">
+                        <div id="tg-ai-config-status" role="status"></div>
+                        <button id="tg-ai-retry" type="button" hidden class="tg-btn" onclick="openTelegramAiModal()">Tải lại</button>
                         <div class="flex items-center gap-2 ml-auto">
                             <button
                                 type="button"
@@ -17324,10 +17243,7 @@
                             >
                                 Đóng
                             </button>
-                            <button
-                                type="submit"
-                                class="glass-btn-primary px-5 py-2 rounded-xl text-white font-bold text-[13px] transition"
-                            >
+                            <button id="tg-ai-save" type="submit" class="tg-btn tg-main" disabled>
                                 Lưu cấu hình
                             </button>
                         </div>

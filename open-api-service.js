@@ -287,24 +287,51 @@ function activeProducts(tokenRecord, params = new URLSearchParams()) {
         .readSnapshot()
         .products.filter((p) => p.status !== 'archived' && names.has(p.branch || FALLBACK_BRANCH));
 }
+// Use the same in-stock unit price for filtering and rendering, regardless of key scope.
+function unitSalePrice(product, serial) {
+    const price = product.imeiDetails?.[serial]?.salePrice;
+    return Number.isSafeInteger(price) && price >= 0 ? price : Number(product.price) || 0;
+}
+
+function saleRange(items, fallback) {
+    let minPrice = items.length ? Infinity : fallback;
+    let maxPrice = items.length ? 0 : fallback;
+    for (const item of items) {
+        minPrice = Math.min(minPrice, item.minPrice ?? item.price);
+        maxPrice = Math.max(maxPrice, item.maxPrice ?? item.price);
+    }
+    return { price: minPrice, salePrice: minPrice, minPrice, maxPrice };
+}
+
+// A machine-specific description is not a claim about every other machine in stock.
+function commonDescription(items) {
+    const text = items[0]?.description;
+    return text && items.every((item) => item.description === text) ? text : '';
+}
+
 function productView(p, tokenRecord) {
     const urls = (items) =>
         (Array.isArray(items) ? items : [])
             .map((u) => formatProductMediaUrl(u, tokenRecord))
             .filter(Boolean);
     const imeis = p.hasImei && Array.isArray(p.imeis) ? p.imeis : [];
+    const basePrice = Number(p.price) || 0;
+    const description = p.description || '';
     const units = imeis.map((serial) => {
         const detail = p.imeiDetails?.[serial] || {};
+        const price = unitSalePrice(p, serial);
         return {
             id: crypto
                 .createHmac('sha256', tokenRecord.tokenHash)
                 .update(JSON.stringify([p.id, serial]))
                 .digest('hex'),
             serialMasked: `***${String(serial).slice(-4)}`,
-            price: Number.isSafeInteger(detail.salePrice) ? detail.salePrice : Number(p.price) || 0,
+            price,
+            salePrice: price,
             condition: detail.condition || p.condition || 'new',
             conditionDetail: detail.conditionDetail || p.conditionDetail || '',
-            description: detail.description || p.description || '',
+            // Legacy units used conditionDetail. An explicitly cleared text stays empty.
+            description: detail.description ?? (detail.conditionDetail || description),
             images: urls(detail.images?.length ? detail.images : p.images)
         };
     });
@@ -312,7 +339,8 @@ function productView(p, tokenRecord) {
         code: p.code,
         name: p.name,
         category: p.category || '',
-        price: Number(p.price) || 0,
+        basePrice,
+        ...saleRange(units, basePrice),
         unit: p.unit || '',
         barcode: p.barcode || '',
         availability: (p.hasImei ? units.length > 0 : Number(p.stock) > 0)
@@ -320,7 +348,7 @@ function productView(p, tokenRecord) {
             : 'out_of_stock',
         condition: p.condition || 'new',
         conditionDetail: p.conditionDetail || '',
-        description: p.description || '',
+        description: description || commonDescription(units),
         hasImei: Boolean(p.hasImei),
         images: urls(p.images),
         units
@@ -348,25 +376,24 @@ function groupedProductView(products, tokenRecord) {
     }));
     const available = views.filter((v) => v.product.availability === 'in_stock');
     const priced = available.length ? available : views;
-    let minPrice = Infinity,
-        maxPrice = 0;
-    for (const { product } of priced) {
-        for (const unit of product.units.length ? product.units : [product]) {
-            minPrice = Math.min(minPrice, unit.price);
-            maxPrice = Math.max(maxPrice, unit.price);
-        }
-    }
+    const offers = priced.map((v) => v.product);
+    const range = saleRange(offers, 0);
+    const primary = offers.find((product) => product.price === range.minPrice);
     return {
-        ...priced[0].product,
-        price: minPrice,
-        minPrice,
-        maxPrice,
+        ...primary,
+        ...range,
+        description: commonDescription(offers),
         availability: available.length ? 'in_stock' : 'out_of_stock',
         hasImei: views.some((v) => v.product.hasImei),
         images: [...new Set(views.flatMap((v) => v.product.images))],
         branches: views.map(({ branch, product }) => ({
             ...branch,
+            basePrice: product.basePrice,
             price: product.price,
+            salePrice: product.salePrice,
+            minPrice: product.minPrice,
+            maxPrice: product.maxPrice,
+            description: product.description,
             availability: product.availability,
             images: product.images
         })),
@@ -404,7 +431,6 @@ function getOpenProducts(tokenRecord, searchParams) {
         (max !== null && (!Number.isFinite(Number(max)) || Number(max) < 0))
     )
         fail('Giá không hợp lệ.');
-    const multi = tokenRecord.allBranches || tokenRecord.branches.length > 1;
     const inPriceRange = (price) =>
         (min === null || price >= Number(min)) && (max === null || price <= Number(max));
     const rows = activeProducts(tokenRecord, searchParams)
@@ -424,15 +450,9 @@ function getOpenProducts(tokenRecord, searchParams) {
         )
         .flatMap((p) => {
             if (min === null && max === null) return [p];
-            if (!multi || !p.hasImei || !p.imeis?.length)
-                return inPriceRange(Number(p.price)) ? [p] : [];
-            const imeis = p.imeis.filter((serial) => {
-                const detailPrice = p.imeiDetails?.[serial]?.salePrice;
-                const effectivePrice = Number.isSafeInteger(detailPrice)
-                    ? detailPrice
-                    : Number(p.price) || 0;
-                return inPriceRange(effectivePrice);
-            });
+            if (!p.hasImei || !Array.isArray(p.imeis) || !p.imeis.length)
+                return inPriceRange(Number(p.price) || 0) ? [p] : [];
+            const imeis = p.imeis.filter((serial) => inPriceRange(unitSalePrice(p, serial)));
             return imeis.length ? [{ ...p, imeis }] : [];
         })
         .sort(

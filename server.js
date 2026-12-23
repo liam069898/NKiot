@@ -1005,10 +1005,44 @@ async function handler(req, res) {
                     );
                 const tgConfig = require('./telegram-ai-config');
                 const tgService = require('./telegram-ai-service');
+                if (url.pathname === '/api/telegram/analysis-log' && req.method === 'GET') {
+                    return json(res, 200, { success: true, entries: tgService.analysisLog(user) });
+                }
+                if (req.method === 'POST') {
+                    if (url.pathname === '/api/telegram/pair-status') {
+                        return json(res, 200, {
+                            success: true,
+                            ...tgService.pairStatus(user, await body(req))
+                        });
+                    }
+                    if (url.pathname === '/api/telegram/check-connection') {
+                        const { kind } = await body(req);
+                        return json(res, 200, {
+                            success: true,
+                            message: await tgService.checkConnection(user, kind)
+                        });
+                    }
+                    if (url.pathname === '/api/telegram/preview-question') {
+                        const { question } = await body(req);
+                        return json(res, 200, {
+                            success: true,
+                            ...(await tgService.previewQuestion(user, question))
+                        });
+                    }
+                    if (url.pathname === '/api/telegram/preview-daily-summary') {
+                        return json(res, 200, {
+                            success: true,
+                            recipients: tgService.previewDailySummary(user, await body(req))
+                        });
+                    }
+                }
                 if (url.pathname === '/api/telegram/config' && req.method === 'GET') {
-                    const activeUsers = (db.readSnapshot().users || [])
+                    const snapshot = db.readSnapshot();
+                    const config = tgConfig.publicStatus();
+                    const activeUsers = (snapshot.users || [])
                         .filter((u) => u.status === 'active')
                         .map((u) => ({
+                            ...tgService.accountAccess(u, snapshot, config),
                             id: u.id,
                             name: u.name,
                             username: u.username,

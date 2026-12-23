@@ -33,6 +33,78 @@ function browser() {
     );
     return dom;
 }
+test('System sidebar has one Settings entry; staff management keeps its own permissions', () => {
+    const w = browser().window;
+    try {
+        const doc = w.document;
+        const group = doc.querySelector('[data-sidebar-group="system"]');
+        assert.equal(group.querySelector('.sidebar-section-hdr').textContent, 'Hệ thống');
+        assert.equal(group.querySelectorAll('.nav-btn').length, 1);
+        assert.equal(group.querySelector('#nav-settings .sidebar-label').textContent, 'Thiết lập');
+        assert.equal(doc.querySelector('#nav-staff, #btn-menu-staff-mgmt'), null);
+        const staff = doc.querySelector('#settings-tab-panel-system #settings-staff');
+        w.eval("KVStore.user = {role:'manager', permissions:{users:true}}");
+        w.applyUserPermissionsToUI();
+        w.switchView('settings');
+        assert.equal(w.eval('state.currentView'), 'settings');
+        assert.equal(staff.hidden, false);
+        assert.equal(
+            doc.querySelector('#settings-tab-panel-system').classList.contains('hidden'),
+            false
+        );
+        assert.ok([...doc.querySelectorAll('[data-settings-only]')].every((el) => el.hidden));
+        w.switchSettingsTab('payment');
+        assert.equal(
+            doc.querySelector('#settings-tab-panel-payment').classList.contains('hidden'),
+            true
+        );
+        assert.equal(doc.querySelector('#settings-save').disabled, true);
+        w.eval("KVStore.user = {role:'manager', permissions:{settings:true}}");
+        w.applyUserPermissionsToUI();
+        assert.equal(staff.hidden, true);
+        assert.equal(doc.querySelector('#settings-form .settings-tabs').hidden, false);
+    } finally {
+        w.close();
+    }
+});
+
+test('Settings is a permission-guarded view and preserves edits until discarded', async () => {
+    const w = browser().window;
+    try {
+        const doc = w.document;
+        w.eval(`KVStore.request = async () => ({config:{}}); KVStore.user.role='admin';`);
+        w.switchView('settings');
+        const page = doc.querySelector('#app-main-content > main#view-settings');
+        assert.ok(page.contains(doc.getElementById('settings-form')));
+        assert.equal(page.classList.contains('hidden'), false);
+        assert.equal(page.closest('.kv-modal'), null);
+        assert.equal(doc.querySelector('#btn-header-settings, #btn-menu-settings'), null);
+        assert.equal(doc.getElementById('settings-save').form.id, 'settings-form');
+        const field = doc.getElementById('set-store-name');
+        field.value = 'Draft name';
+        w.switchSettingsTab('payment');
+        w.refreshCurrentView();
+        assert.equal(field.value, 'Draft name');
+        assert.equal(w.settingsChanged(), true);
+        const cancelled = w.switchView('dashboard');
+        doc.getElementById('action-dialog-cancel').click();
+        await cancelled;
+        assert.equal(w.eval('state.currentView'), 'settings');
+        assert.equal(field.value, 'Draft name');
+        const leaving = w.switchView('dashboard');
+        doc.getElementById('action-dialog-confirm').click();
+        await leaving;
+        assert.equal(w.eval('state.currentView'), 'dashboard');
+        assert.equal(w.settingsChanged(), false);
+        w.eval("KVStore.user = {role:'staff', permissions:{dashboard:true}}");
+        w.openSettingsPage('payment');
+        assert.equal(w.eval('state.currentView'), 'dashboard');
+        assert.equal(page.classList.contains('hidden'), true);
+    } finally {
+        w.close();
+    }
+});
+
 test('delivery actions separate a 505 request from a 504 shipment and protect COD edits', () => {
     const w = browser().window;
     try {
@@ -5059,15 +5131,15 @@ test('Deplao 1-way inbound API Key connection UI: removes outbound Deplao action
             null,
             'Deplao API Key button must not appear in Products toolbar'
         );
-        const settingsModal = doc.getElementById('settings-modal');
+        const settingsPage = doc.querySelector('#app-main-content > main#view-settings');
         assert.ok(
-            settingsModal.querySelector('[onclick*="openApiTokensModal"]'),
-            'Deplao API Key button must appear in Settings modal'
+            settingsPage.querySelector('[onclick*="openApiTokensModal"]'),
+            'Deplao API Key button must appear on the settings page'
         );
         assert.equal(
-            settingsModal.querySelector('[onclick*="openPublicCatalogModal"]'),
+            settingsPage.querySelector('[onclick*="openPublicCatalogModal"]'),
             null,
-            'Catalog builder button must not appear in Settings modal'
+            'Catalog builder button must not appear on the settings page'
         );
 
         // 2. Inbound API Key connection modal populates Base URL and branch options for Deplao
@@ -6976,7 +7048,6 @@ test('UI consistency audit fixes: tokens, unified toolbars/tables, return modals
             'product-modal',
             'customer-modal',
             'supplier-modal',
-            'settings-modal',
             'return-modal',
             'import-return-modal',
             'vtp-config-modal'

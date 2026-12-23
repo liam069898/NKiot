@@ -110,6 +110,8 @@ function getResolvedConfig() {
         llmModel,
         llmApiKey,
         allowWriteActions: stored.allowWriteActions !== false,
+        allowReadTools: stored.allowReadTools !== false,
+        allowSupplierSales: stored.allowSupplierSales !== false,
         analysisEnabled: stored.analysisEnabled === true,
         analysisScopes: ANALYSIS_SCOPES.filter(
             (s) => Array.isArray(stored.analysisScopes) && stored.analysisScopes.includes(s)
@@ -133,6 +135,8 @@ function publicStatus() {
         llmBaseUrl: r.llmBaseUrl,
         llmModel: r.llmModel,
         allowWriteActions: r.allowWriteActions,
+        allowReadTools: r.allowReadTools,
+        allowSupplierSales: r.allowSupplierSales,
         analysisEnabled: r.analysisEnabled,
         analysisScopes: r.analysisScopes,
         alertsEnabled: r.alertsEnabled,
@@ -149,6 +153,9 @@ function saveConfig(input = {}) {
     const next = { ...prev };
 
     if (typeof input.enabled === 'boolean') next.enabled = input.enabled;
+    for (const key of ['allowReadTools', 'allowSupplierSales']) {
+        if (typeof input[key] === 'boolean') next[key] = input[key];
+    }
     if (input.analysisScopes !== undefined) {
         if (
             !Array.isArray(input.analysisScopes) ||
