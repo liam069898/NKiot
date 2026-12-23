@@ -275,6 +275,62 @@ test('Open API reads saved IMEI price and description immediately, not the pendi
     }
 });
 
+test('An external client can reread a repriced machine even when SKU summary is unchanged', async () => {
+    const api = require('../open-api-service');
+    const data = db.getAllData();
+    const admin = data.users.find((user) => user.role === 'admin');
+    const product = data.products[0];
+    product.imeis = ['TEST-11443', 'TEST-21443'];
+    product.stock = 2;
+    product.description = 'Thông tin chung';
+    product.imeiDetails = {
+        'TEST-11443': { salePrice: 105000, description: 'Mô tả cũ', internalNote: 'PRIVATE' },
+        'TEST-21443': { salePrice: 90000, description: 'Máy khác' }
+    };
+    db.saveAllData(data);
+    const key = api.createToken(admin, { name: 'Unit refresh test', branch: product.branch });
+    const b = browser();
+    const { w } = b;
+    const read = async (suffix = '') => {
+        const response = await w.fetch('/api/v1/open/products/P' + suffix, {
+            headers: { Authorization: `Bearer ${key.token}` }
+        });
+        assert.equal(response.status, 200);
+        return (await response.json()).data;
+    };
+    try {
+        await login(b);
+        const before = await read();
+        assert.equal(before.units[0].serialMasked, before.units[1].serialMasked);
+        const query = `?unitId=${before.units[0].id}`;
+        assert.equal((await read(query)).price, 105000);
+        w.viewProductImeis('P');
+        w.document.querySelector('[data-imei-sale-price="TEST-11443"]').closest('tr').click();
+        for (const [selector, value] of [
+            ['[data-imei-sale-price]', '145.000'],
+            ['[data-field="description"]', 'Mô tả mới']
+        ]) {
+            const field = w.document.querySelector('#imei-info ' + selector);
+            field.value = value;
+            field.dispatchEvent(new w.Event('input'));
+        }
+        await w.saveImeiDraft();
+        const after = await read(query);
+        assert.equal(after.price, 145000);
+        assert.equal(after.description, 'Mô tả mới');
+        assert.equal(after.units.length, 1);
+        assert.equal(after.units[0].id, before.units[0].id);
+        assert.doesNotMatch(JSON.stringify(after), /TEST-11443|Máy khác|PRIVATE|costPrice/);
+        const summary = await read();
+        assert.equal(summary.price, 90000);
+        assert.equal(summary.description, 'Thông tin chung');
+        assert.deepEqual(summary.units[1], before.units[1]);
+    } finally {
+        api.deleteToken(admin, key.id);
+        b.close();
+    }
+});
+
 test('device editor blocks partial uploads and retries only the failed file outside the active filter', async () => {
     const b = browser();
     const { w } = b;

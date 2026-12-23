@@ -293,20 +293,43 @@ function unitSalePrice(product, serial) {
     return Number.isSafeInteger(price) && price >= 0 ? price : Number(product.price) || 0;
 }
 
+// Unpriced units/branches (0) must not pull the SKU summary price down to 0 when priced stock exists.
 function saleRange(items, fallback) {
-    let minPrice = items.length ? Infinity : fallback;
-    let maxPrice = items.length ? 0 : fallback;
-    for (const item of items) {
+    const priced = items.filter((item) => (item.minPrice ?? item.price) > 0);
+    const active = priced.length ? priced : items;
+    let minPrice = active.length ? Infinity : fallback;
+    let maxPrice = active.length ? 0 : fallback;
+    for (const item of active) {
         minPrice = Math.min(minPrice, item.minPrice ?? item.price);
         maxPrice = Math.max(maxPrice, item.maxPrice ?? item.price);
     }
     return { price: minPrice, salePrice: minPrice, minPrice, maxPrice };
 }
 
-// A machine-specific description is not a claim about every other machine in stock.
-function commonDescription(items) {
-    const text = items[0]?.description;
-    return text && items.every((item) => item.description === text) ? text : '';
+// A machine-specific text is not a claim about every other machine in stock.
+function commonText(items, key = 'description') {
+    const text = items[0]?.[key];
+    return text && items.every((item) => item[key] === text) ? text : '';
+}
+
+function openUnitId(tokenRecord, productId, serial) {
+    return crypto
+        .createHmac('sha256', tokenRecord.tokenHash)
+        .update(JSON.stringify([productId, serial]))
+        .digest('hex');
+}
+
+// Select only within already authorized rows. A masked suffix is not a unique identifier.
+function selectOpenUnit(products, tokenRecord, params) {
+    if (!params?.has('unitId')) return products;
+    const ids = params.getAll('unitId');
+    if (ids.length !== 1 || !/^[a-f0-9]{64}$/.test(ids[0])) fail('Mã máy không hợp lệ.');
+    for (const p of products) {
+        if (!p.hasImei || !Array.isArray(p.imeis)) continue;
+        const serial = p.imeis.find((s) => openUnitId(tokenRecord, p.id, s) === ids[0]);
+        if (serial !== undefined) return [{ ...p, imeis: [serial] }];
+    }
+    return [];
 }
 
 function productView(p, tokenRecord) {
@@ -320,21 +343,34 @@ function productView(p, tokenRecord) {
     const units = imeis.map((serial) => {
         const detail = p.imeiDetails?.[serial] || {};
         const price = unitSalePrice(p, serial);
+        // Legacy units stored text in conditionDetail. Once a unit has an explicit
+        // description (including cleared ''), it supersedes the old inspection text
+        // for external clients reading either field.
+        const hasExplicitDescription = detail.description !== undefined;
+        const unitDescription = hasExplicitDescription
+            ? detail.description
+            : detail.conditionDetail || description;
+        const unitConditionDetail = hasExplicitDescription
+            ? detail.description
+            : detail.conditionDetail || p.conditionDetail || '';
         return {
-            id: crypto
-                .createHmac('sha256', tokenRecord.tokenHash)
-                .update(JSON.stringify([p.id, serial]))
-                .digest('hex'),
+            id: openUnitId(tokenRecord, p.id, serial),
             serialMasked: `***${String(serial).slice(-4)}`,
             price,
             salePrice: price,
             condition: detail.condition || p.condition || 'new',
-            conditionDetail: detail.conditionDetail || p.conditionDetail || '',
-            // Legacy units used conditionDetail. An explicitly cleared text stays empty.
-            description: detail.description ?? (detail.conditionDetail || description),
+            conditionDetail: unitConditionDetail,
+            description: unitDescription,
             images: urls(detail.images?.length ? detail.images : p.images)
         };
     });
+    const allUnitsExplicitDescription =
+        units.length > 0 &&
+        imeis.every((serial) => p.imeiDetails?.[serial]?.description !== undefined);
+    const resolvedConditionDetail = units.length
+        ? commonText(units, 'conditionDetail') ||
+          (allUnitsExplicitDescription ? '' : p.conditionDetail || '')
+        : p.conditionDetail || '';
     return {
         code: p.code,
         name: p.name,
@@ -347,8 +383,8 @@ function productView(p, tokenRecord) {
             ? 'in_stock'
             : 'out_of_stock',
         condition: p.condition || 'new',
-        conditionDetail: p.conditionDetail || '',
-        description: description || commonDescription(units),
+        conditionDetail: resolvedConditionDetail,
+        description: description || commonText(units, 'description'),
         hasImei: Boolean(p.hasImei),
         images: urls(p.images),
         units
@@ -364,25 +400,41 @@ function groupByCode(products) {
     return groups;
 }
 
-function groupedProductView(products, tokenRecord) {
+function groupedProductView(products, tokenRecord, params) {
+    // Only an explicit unit request changes the meaning of the summary. A price
+    // filter that happens to leave one machine is still a product-level query.
+    const viewOf = (p) => {
+        const view = productView(p, tokenRecord);
+        if (!params?.has('unitId')) return view;
+        const [unit] = view.units;
+        return {
+            ...view,
+            productDescription: p.description || '',
+            description: unit.description,
+            condition: unit.condition,
+            conditionDetail: unit.conditionDetail,
+            images: unit.images
+        };
+    };
     if (!tokenRecord.allBranches && tokenRecord.branches.length === 1) {
         if (products.length !== 1) fail('Mã sản phẩm không duy nhất trong chi nhánh.', 409);
-        return productView(products[0], tokenRecord);
+        return viewOf(products[0]);
     }
     const directory = new Map(tokenRecord.branches.map((b) => [b.name, b]));
     const views = products.map((p) => ({
         branch: directory.get(p.branch || FALLBACK_BRANCH),
-        product: productView(p, tokenRecord)
+        product: viewOf(p)
     }));
     const available = views.filter((v) => v.product.availability === 'in_stock');
     const priced = available.length ? available : views;
     const offers = priced.map((v) => v.product);
     const range = saleRange(offers, 0);
-    const primary = offers.find((product) => product.price === range.minPrice);
+    const primary = offers.find((product) => product.price === range.minPrice) || offers[0];
     return {
         ...primary,
         ...range,
-        description: commonDescription(offers),
+        conditionDetail: commonText(offers, 'conditionDetail'),
+        description: commonText(offers, 'description'),
         availability: available.length ? 'in_stock' : 'out_of_stock',
         hasImei: views.some((v) => v.product.hasImei),
         images: [...new Set(views.flatMap((v) => v.product.images))],
@@ -433,21 +485,19 @@ function getOpenProducts(tokenRecord, searchParams) {
         fail('Giá không hợp lệ.');
     const inPriceRange = (price) =>
         (min === null || price >= Number(min)) && (max === null || price <= Number(max));
-    const rows = activeProducts(tokenRecord, searchParams)
-        .filter(
-            (p) =>
-                (!q ||
-                    [p.name, p.code, p.barcode].some((v) =>
-                        String(v || '')
-                            .toLowerCase()
-                            .includes(q)
-                    )) &&
-                (!category || p.category === category) &&
-                (!['true', '1'].includes(searchParams.get('in_stock')) ||
-                    (p.hasImei
-                        ? Array.isArray(p.imeis) && p.imeis.length > 0
-                        : Number(p.stock) > 0))
-        )
+    const products = activeProducts(tokenRecord, searchParams).filter(
+        (p) =>
+            (!q ||
+                [p.name, p.code, p.barcode].some((v) =>
+                    String(v || '')
+                        .toLowerCase()
+                        .includes(q)
+                )) &&
+            (!category || p.category === category) &&
+            (!['true', '1'].includes(searchParams.get('in_stock')) ||
+                (p.hasImei ? Array.isArray(p.imeis) && p.imeis.length > 0 : Number(p.stock) > 0))
+    );
+    const rows = selectOpenUnit(products, tokenRecord, searchParams)
         .flatMap((p) => {
             if (min === null && max === null) return [p];
             if (!p.hasImei || !Array.isArray(p.imeis) || !p.imeis.length)
@@ -470,7 +520,7 @@ function getOpenProducts(tokenRecord, searchParams) {
         hasMore: offset + limit < groups.length,
         data: groups
             .slice(offset, offset + limit)
-            .map((group) => groupedProductView(group, tokenRecord))
+            .map((group) => groupedProductView(group, tokenRecord, searchParams))
     };
 }
 function getOpenProductByCode(tokenRecord, code, searchParams) {
@@ -485,7 +535,9 @@ function getOpenProductByCode(tokenRecord, code, searchParams) {
           );
     if (!matches.length) fail('Không tìm thấy sản phẩm.', 404);
     if (groupByCode(matches).size !== 1) fail('Mã sản phẩm không duy nhất.', 409);
-    return { success: true, data: groupedProductView(matches, tokenRecord) };
+    const selected = selectOpenUnit(matches, tokenRecord, searchParams);
+    if (!selected.length) fail('Không tìm thấy máy đang tồn kho.', 404);
+    return { success: true, data: groupedProductView(selected, tokenRecord, searchParams) };
 }
 function resolveOpenMediaFile(id, uploadsDir, tokenRecord) {
     if (!/^[a-f0-9]{64}$/.test(String(id))) return null;
