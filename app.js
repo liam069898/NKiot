@@ -24145,14 +24145,22 @@ const TELEGRAM_AI_PRESETS = {
     ollama: { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' }
 };
 
+function updateTelegramAnalysisFields() {
+    const fields = document.getElementById('tg-ai-analysis-fields');
+    fields.disabled = !document.getElementById('tg-ai-analysis-enabled').checked;
+    fields.classList.toggle('opacity-50', fields.disabled);
+}
+
 function switchTelegramAiTab(tab = 'config') {
-    const target = tab === 'links' ? 'links' : 'config';
-    ['config', 'links'].forEach((key) => {
+    const tabs = ['config', 'links', 'analysis'];
+    const target = tabs.includes(tab) ? tab : 'config';
+    tabs.forEach((key) => {
         const panel = document.getElementById(`tg-ai-tab-panel-${key}`);
         if (panel) panel.classList.toggle('hidden', key !== target);
         const btn = document.getElementById(`tg-ai-tab-btn-${key}`);
         if (!btn) return;
         const active = key === target;
+        btn.setAttribute('aria-pressed', String(active));
         btn.classList.toggle('bg-white', active);
         btn.classList.toggle('text-[#E04F16]', active);
         btn.classList.toggle('font-bold', active);
@@ -24280,6 +24288,11 @@ async function openTelegramAiModal(initialTab = 'config') {
         document.getElementById('tg-ai-llm-model').value = cfg.llmModel || 'gpt-4o-mini';
         document.getElementById('tg-ai-llm-api-key').value = '';
         document.getElementById('tg-ai-allow-write').checked = cfg.allowWriteActions !== false;
+        document.getElementById('tg-ai-analysis-enabled').checked = cfg.analysisEnabled === true;
+        document.querySelectorAll('#tg-ai-analysis-fields input').forEach((el) => {
+            el.checked = Array.isArray(cfg.analysisScopes) && cfg.analysisScopes.includes(el.value);
+        });
+        updateTelegramAnalysisFields();
         updateTelegramWebhookPreview();
         updateTelegramStatusBadge(cfg);
 
@@ -24305,6 +24318,17 @@ async function openTelegramAiModal(initialTab = 'config') {
 async function saveTelegramAiConfig(e) {
     e.preventDefault();
     if (isModalSubmitting('telegram-ai-modal')) return;
+    const analysisEnabled = document.getElementById('tg-ai-analysis-enabled').checked;
+    const analysisScopes = Array.from(
+        document.querySelectorAll('#tg-ai-analysis-fields input:checked'),
+        (el) => el.value
+    );
+    if (analysisEnabled && !analysisScopes.length) {
+        switchTelegramAiTab('analysis');
+        document.querySelector('#tg-ai-analysis-fields input').focus();
+        showToast('Hãy chọn ít nhất một nhóm dữ liệu cho Cấp 3.', 'warning');
+        return;
+    }
     const status = document.getElementById('tg-ai-config-status');
     const submitBtn = document.querySelector('#telegram-ai-form button[type="submit"]');
     setModalSubmitting('telegram-ai-modal', true);
@@ -24320,6 +24344,8 @@ async function saveTelegramAiConfig(e) {
             llmBaseUrl: (document.getElementById('tg-ai-llm-base-url')?.value || '').trim(),
             llmModel: (document.getElementById('tg-ai-llm-model')?.value || '').trim(),
             llmApiKey: document.getElementById('tg-ai-llm-api-key')?.value || '',
+            analysisEnabled,
+            analysisScopes,
             allowWriteActions: Boolean(document.getElementById('tg-ai-allow-write')?.checked)
         };
         const res = await KVStore.request('/api/telegram/config', {

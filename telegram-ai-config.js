@@ -7,6 +7,7 @@ const db = require('./db');
 
 const KEY_META = 'tg_ai_enc_key';
 const CFG_META = 'tg_ai_config';
+const ANALYSIS_SCOPES = ['sales', 'staff', 'customers', 'cash', 'inventory', 'imei'];
 const DEFAULT_LLM_BASE_URL = 'https://api.openai.com/v1';
 const DEFAULT_LLM_MODEL = 'gpt-4o-mini';
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
@@ -109,6 +110,10 @@ function getResolvedConfig() {
         llmModel,
         llmApiKey,
         allowWriteActions: stored.allowWriteActions !== false,
+        analysisEnabled: stored.analysisEnabled === true,
+        analysisScopes: ANALYSIS_SCOPES.filter(
+            (s) => Array.isArray(stored.analysisScopes) && stored.analysisScopes.includes(s)
+        ),
         alertsEnabled: stored.alertsEnabled !== false,
         alertChatId: stored.alertChatId || '',
         botUsername: stored.botUsername || ''
@@ -128,6 +133,8 @@ function publicStatus() {
         llmBaseUrl: r.llmBaseUrl,
         llmModel: r.llmModel,
         allowWriteActions: r.allowWriteActions,
+        analysisEnabled: r.analysisEnabled,
+        analysisScopes: r.analysisScopes,
         alertsEnabled: r.alertsEnabled,
         alertChatId: r.alertChatId,
         botUsername: r.botUsername
@@ -142,6 +149,22 @@ function saveConfig(input = {}) {
     const next = { ...prev };
 
     if (typeof input.enabled === 'boolean') next.enabled = input.enabled;
+    if (input.analysisScopes !== undefined) {
+        if (
+            !Array.isArray(input.analysisScopes) ||
+            input.analysisScopes.some((s) => !ANALYSIS_SCOPES.includes(s))
+        ) {
+            fail('Nhóm dữ liệu Cấp 3 không hợp lệ.');
+        }
+        next.analysisScopes = [...new Set(input.analysisScopes)];
+    }
+    if (input.analysisEnabled !== undefined) {
+        if (typeof input.analysisEnabled !== 'boolean') fail('Trạng thái Cấp 3 không hợp lệ.');
+        next.analysisEnabled = input.analysisEnabled;
+    }
+    if (next.analysisEnabled && !next.analysisScopes?.length) {
+        fail('Hãy chọn ít nhất một nhóm dữ liệu cho Cấp 3.');
+    }
     if (typeof input.allowWriteActions === 'boolean')
         next.allowWriteActions = input.allowWriteActions;
     if (typeof input.alertsEnabled === 'boolean') next.alertsEnabled = input.alertsEnabled;

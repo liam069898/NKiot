@@ -13288,7 +13288,7 @@
                                                 Trợ lý AI &amp; Telegram
                                             </div>
                                             <div class="text-[11.5px] text-[#646B72] mt-0.5 leading-snug">
-                                                Hỏi đáp tiếng Việt, cảnh báo sự cố &amp; tạo giao dịch Cấp 2 có xác nhận
+                                                Tra cứu, tạo giao dịch có xác nhận và phân tích dữ liệu Cấp 3
                                             </div>
                                         </div>
                                     </button>
@@ -16975,7 +16975,7 @@
                                     id="telegram-ai-modal-title"
                                     class="font-bold text-[16px] text-[#092C4C] tracking-tight"
                                 >
-                                    Trợ lý AI &amp; Telegram (Cấp 2)
+                                    Trợ lý AI &amp; Telegram
                                 </h2>
                                 <span
                                     id="tg-ai-status-badge"
@@ -17001,7 +17001,7 @@
 
                 <!-- Segmented Tab Bar -->
                 <div class="px-5 pt-3 pb-2 bg-[#F9FAFB] border-b border-[#E6EAED] flex-shrink-0">
-                    <div class="inline-flex items-center gap-1 bg-[#F1F5F9] p-1 rounded-xl border border-[#E6EAED] text-[12px]">
+                    <div class="inline-flex flex-wrap items-center gap-1 bg-[#F1F5F9] p-1 rounded-xl border border-[#E6EAED] text-[12px]">
                         <button
                             type="button"
                             id="tg-ai-tab-btn-config"
@@ -17022,6 +17022,10 @@
                                 class="px-1.5 py-0.5 rounded-full bg-[#E6EAED] text-[#092C4C] text-[10px] font-bold tabular-nums"
                                 >0</span
                             >
+                        </button>
+                        <button type="button" id="tg-ai-tab-btn-analysis" onclick="switchTelegramAiTab('analysis')"
+                            class="tg-ai-tab-btn px-3.5 py-1.5 rounded-lg text-[#646B72] hover:text-[#092C4C] font-medium transition">
+                            Quyền dữ liệu · Cấp 3
                         </button>
                     </div>
                 </div>
@@ -17225,6 +17229,33 @@
                             </div>
 
                             <div id="tg-ai-config-status" class="text-[12px] text-[#646B72] px-1"></div>
+                        </div>
+
+                        <div id="tg-ai-tab-panel-analysis" class="hidden space-y-4">
+                            <div class="p-4 rounded-xl border border-[#E6EAED] bg-white space-y-3">
+                                <label class="flex items-center gap-2 cursor-pointer py-2 font-bold text-[#092C4C]">
+                                    <input type="checkbox" id="tg-ai-analysis-enabled" onchange="updateTelegramAnalysisFields()"
+                                        class="rounded border-gray-300 text-[#E04F16] focus:ring-[#FE9F43]" />
+                                    Bật Cấp 3 — Phân tích chuyên sâu
+                                </label>
+                                <p class="text-[12px] text-[#646B72] leading-relaxed">
+                                    Chỉ đọc trong chat riêng. Người dùng cần quyền Báo cáo và chỉ xem được chi nhánh được cấp. Các lựa chọn này không thay đổi Cấp 1 hoặc quyền tạo giao dịch Cấp 2.
+                                </p>
+                                <fieldset id="tg-ai-analysis-fields" disabled>
+                                    <legend class="font-bold text-[#092C4C]">Nhóm phân tích được phép</legend>
+                                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2 text-[#212B36]">
+                                        <label class="flex items-center gap-2 py-2"><input type="checkbox" value="sales" />Doanh thu, lãi gộp và sản phẩm</label>
+                                        <label class="flex items-center gap-2 py-2"><input type="checkbox" value="staff" />Doanh số theo thu ngân</label>
+                                        <label class="flex items-center gap-2 py-2"><input type="checkbox" value="customers" />Sức mua theo mã khách hàng</label>
+                                        <label class="flex items-center gap-2 py-2"><input type="checkbox" value="cash" />Thu chi theo hạng mục</label>
+                                        <label class="flex items-center gap-2 py-2"><input type="checkbox" value="inventory" />Tồn kho và gợi ý nhập hàng</label>
+                                        <label class="flex items-center gap-2 py-2"><input type="checkbox" value="imei" />Lịch sử IMEI / Serial</label>
+                                    </div>
+                                </fieldset>
+                                <p class="text-[12px] text-[#646B72] leading-relaxed">
+                                    Kết quả phân tích được gửi đến nhà cung cấp AI đã cấu hình. NKiot ghi nhật ký truy vấn Cấp 3, không ghi nội dung câu hỏi vào nhật ký này.
+                                </p>
+                            </div>
                         </div>
 
                         <!-- TAB 2: LIÊN KẾT NHÂN VIÊN & BÁO CÁO -->
