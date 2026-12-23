@@ -188,6 +188,77 @@ test('external clients read products and unit media with a revocable branch toke
     }
 });
 
+test('single-branch Open API filters current units and preserves per-device descriptions', async () => {
+    const api = require('../open-api-service');
+    const original = db.getAllData();
+    const admin = original.users.find((u) => u.role === 'admin');
+    const key = api.createToken(admin, { name: 'Pricing regression', branchIds: ['B1'] });
+    const headers = { Authorization: `Bearer ${key.token}` };
+    const get = async (suffix) => {
+        const response = await apiRequest(`/api/v1/open/products${suffix}`, { headers });
+        assert.equal(response.status, 200);
+        assert.doesNotMatch(JSON.stringify(response.body), /PRIVATE|SOLD|costPrice|imeiDetails/);
+        return response.body.data;
+    };
+    try {
+        const data = structuredClone(original);
+        const watch = data.products.find((p) => p.code === 'DH_SEIKO');
+        const strap = data.products.find((p) => p.code === 'PK_DAY');
+        strap.description = 'Dây da 20 mm';
+        watch.description = '';
+        watch.imeis = ['WATCH-1001', 'WATCH-1002', 'WATCH-1003'];
+        watch.stock = 3;
+        watch.imeiDetails = {
+            'WATCH-1001': { salePrice: 7200000, description: 'Đủ hộp', internalNote: 'PRIVATE' },
+            'WATCH-1002': { salePrice: 6900000, conditionDetail: 'Kính đẹp' },
+            'WATCH-1003': { salePrice: 7100000, description: '', conditionDetail: 'Cũ' },
+            'SOLD-9000': { salePrice: 1, description: 'SOLD' }
+        };
+        db.saveAllData(data);
+        const product = await get('/DH_SEIKO');
+        assert.equal(product.basePrice, 6500000);
+        assert.equal(product.price, 6900000);
+        assert.equal(product.minPrice, 6900000);
+        assert.equal(product.maxPrice, 7200000);
+        assert.equal(product.description, '');
+        assert.deepEqual(
+            product.units.map((u) => u.description),
+            ['Đủ hộp', 'Kính đẹp', '']
+        );
+        assert.deepEqual((await get('?q=DH_SEIKO'))[0], product);
+        assert.deepEqual(await get('?q=DH_SEIKO&max_price=6500000'), []);
+        const [only] = await get('?min_price=7200000&max_price=7200000');
+        assert.equal(only.units.length, 1);
+        assert.equal(only.price, 7200000);
+        assert.equal(only.description, 'Đủ hộp');
+        assert.equal(only.units[0].price, only.units[0].salePrice);
+        const plain = await get('/PK_DAY');
+        assert.equal(plain.price, 550000);
+        assert.equal(plain.description, 'Dây da 20 mm');
+        assert.deepEqual(plain.units, []);
+
+        delete watch.imeiDetails['WATCH-1001'].salePrice;
+        watch.description = 'Mô tả chung';
+        db.saveAllData(data);
+        const restored = await get('/DH_SEIKO');
+        assert.equal(restored.price, 6500000);
+        assert.equal(restored.units[0].price, 6500000);
+        assert.equal(restored.description, 'Mô tả chung');
+        assert.equal(restored.units[0].description, 'Đủ hộp');
+        assert.equal(restored.units[2].description, '');
+        watch.imeis = [];
+        watch.stock = 0;
+        db.saveAllData(data);
+        const empty = await get('/DH_SEIKO');
+        assert.equal(empty.availability, 'out_of_stock');
+        assert.equal(empty.price, 6500000);
+        assert.deepEqual(empty.units, []);
+    } finally {
+        api.deleteToken(admin, key.id);
+        db.saveAllData(original);
+    }
+});
+
 test('admin creates, lists, revokes and deletes API tokens with permission guard', async () => {
     const admin = await loginAs('admin', 'Admin-pass-123');
     const staff = await loginAs('staff', 'Staff-pass-123');
@@ -301,6 +372,7 @@ test('selected and dynamic branch keys group SKUs and scope product details and 
                 stock: 1,
                 imeis: ['B2-1234'],
                 images: [],
+                description: '',
                 imeiDetails: { 'B2-1234': { salePrice: 4500000, description: 'Máy kho phụ' } }
             },
             {
@@ -333,6 +405,14 @@ test('selected and dynamic branch keys group SKUs and scope product details and 
         const grouped = list.data[0];
         assert.equal(grouped.code, watch.code);
         assert.deepEqual([grouped.minPrice, grouped.maxPrice], [4500000, 6500000]);
+        assert.equal(grouped.salePrice, 4500000);
+        const offer = grouped.branches.find((b) => b.id === 'B2');
+        assert.equal(offer.price, 4500000);
+        assert.equal(offer.basePrice, 6500000);
+        assert.equal(offer.description, 'Máy kho phụ');
+        const singleOffer = (await get(single, 'products/DH_SEIKO')).body.data;
+        assert.equal(singleOffer.price, offer.price);
+        assert.equal(singleOffer.description, offer.description);
         assert.equal(grouped.units.length, 2);
         assert.equal(grouped.units.find((u) => u.branchId === 'B2').description, 'Máy kho phụ');
         assert.doesNotMatch(
@@ -343,6 +423,7 @@ test('selected and dynamic branch keys group SKUs and scope product details and 
         const byPrice = (await get(fixed, 'products?min_price=4000000&max_price=5000000')).body;
         assert.equal(byPrice.total, 1);
         assert.equal(byPrice.data[0].price, 4500000);
+        assert.equal(byPrice.data[0].description, 'Máy kho phụ');
         assert.deepEqual(
             byPrice.data[0].units.map((unit) => unit.branchCode),
             ['CN02']

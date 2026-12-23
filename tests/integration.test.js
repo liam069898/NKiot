@@ -228,6 +228,53 @@ test('product details edit one previously imported IMEI; reload and sell at its 
     }
 });
 
+test('Open API reads saved IMEI price and description immediately, not the pending draft', async () => {
+    const openApi = require('../open-api-service');
+    const data = db.getAllData();
+    const admin = data.users.find((user) => user.role === 'admin');
+    const product = data.products[0];
+    product.imeis = ['DEVICE-123456'];
+    product.stock = 1;
+    db.saveAllData(data);
+    const key = openApi.createToken(admin, { name: 'Editor test', branch: product.branch });
+    const b = browser();
+    const { w } = b;
+    const get = async (suffix) => {
+        const response = await w.fetch('/api/v1/open/products' + suffix, {
+            headers: { Authorization: `Bearer ${key.token}` }
+        });
+        assert.equal(response.status, 200);
+        return (await response.json()).data;
+    };
+    try {
+        await login(b);
+        assert.equal((await get('/P')).price, 100000);
+        w.viewProductImeis('P');
+        w.document.querySelector('#prod-imeis-list .device-row').click();
+        const set = (selector, value) => {
+            const input = w.document.querySelector('#imei-info ' + selector);
+            input.value = value;
+            input.dispatchEvent(new w.Event('input'));
+        };
+        set('[data-imei-sale-price]', '145.000');
+        set('[data-field="description"]', 'Máy đẹp, đủ hộp');
+        assert.equal((await get('/P')).price, 100000);
+        await w.saveImeiDraft();
+        const updated = await get('/P');
+        assert.equal(updated.price, 145000);
+        assert.equal(updated.salePrice, 145000);
+        assert.equal(updated.basePrice, 100000);
+        assert.equal(updated.description, 'Máy đẹp, đủ hộp');
+        assert.equal(updated.units[0].description, updated.description);
+        assert.equal(updated.units[0].price, updated.price);
+        assert.deepEqual((await get('?q=P&min_price=145000'))[0], updated);
+        assert.doesNotMatch(JSON.stringify(updated), /DEVICE-123456|costPrice/);
+    } finally {
+        openApi.deleteToken(admin, key.id);
+        b.close();
+    }
+});
+
 test('device editor blocks partial uploads and retries only the failed file outside the active filter', async () => {
     const b = browser();
     const { w } = b;
@@ -438,14 +485,25 @@ test('catalog add, settings save and staff create roundtrip through actual HTTP 
         b.w.openAddProductModal();
         setValue(b.w, 'prod-code', 'NEW');
         setValue(b.w, 'prod-name', 'Name <img src=x onerror=alert(1)>');
+        setValue(b.w, 'prod-description', 'Dây đeo thể thao');
         setValue(b.w, 'prod-price', '200000');
         await b.w.saveProductFromModal({ preventDefault() {} });
         assert.equal(db.getAllData().products.filter((p) => p.code === 'NEW').length, 2);
+        assert.equal(
+            db.getAllData().products.find((p) => p.code === 'NEW').description,
+            'Dây đeo thể thao'
+        );
         assert.equal(db.getAllData().products.length, 3);
         assert.equal(b.w.document.querySelector('#products-tbody img'), null);
-        b.w.openSettingsModal();
+        b.w.openSettingsPage('payment');
         setValue(b.w, 'set-bank-account', '00123456789');
-        await b.w.saveSettingsFromModal({ preventDefault() {} });
+        await b.w.saveSettingsPage({ preventDefault() {} });
+        assert.equal(b.w.eval('state.currentView'), 'settings');
+        assert.equal(b.w.settingsChanged(), false);
+        assert.equal(
+            b.w.document.getElementById('settings-tab-panel-payment').classList.contains('hidden'),
+            false
+        );
         assert.equal(db.getAllData().settings.bankAccount, '00123456789');
         b.w.openBillCustomModal();
         b.w.applyBillPreset('tech');

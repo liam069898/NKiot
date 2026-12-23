@@ -187,7 +187,11 @@ async function initApp() {
             posDelivery: 'shipping',
             sharedWarehouse: 'products'
         };
-        if (savedView && hasPermission(savedPermMap[savedView] || savedView)) {
+        if (
+            savedView === 'settings'
+                ? canOpenSettingsPage()
+                : savedView && hasPermission(savedPermMap[savedView] || savedView)
+        ) {
             switchView(savedView);
         } else {
             navigateAfterLogin();
@@ -239,6 +243,8 @@ function renderCurrentView() {
             return renderBankWorkspace();
         case 'reports':
             return renderReports();
+        case 'settings':
+            return renderSettingsPage();
         case 'pos':
         case 'posDelivery':
             return renderPosScreen();
@@ -400,11 +406,14 @@ function switchView(viewName) {
         cashbook: 'cashbook',
         bank: 'cashbook',
         reports: 'reports',
+        settings: 'settings',
         sharedWarehouse: 'products',
         delivery: 'shipping'
     };
     const reqPerm = viewPermMap[viewName];
-    if (reqPerm && typeof hasPermission === 'function' && !hasPermission(reqPerm)) {
+    const denied =
+        viewName === 'settings' ? !canOpenSettingsPage() : reqPerm && !hasPermission(reqPerm);
+    if (denied) {
         const permNames = {
             dashboard: 'Tổng quan',
             pos: 'Bán tại quầy (POS)',
@@ -418,6 +427,7 @@ function switchView(viewName) {
             customers: 'Khách hàng',
             cashbook: 'Sổ quỹ',
             reports: 'Báo cáo & Doanh thu',
+            settings: 'Thiết lập',
             delivery: 'Vận đơn & Giao hàng'
         };
         showToast(
@@ -427,6 +437,18 @@ function switchView(viewName) {
         return;
     }
 
+    if (state.currentView === 'settings' && viewName !== 'settings') {
+        if (settingsSaving) return;
+        if (hasPermission('settings') && settingsChanged()) {
+            toggleMobileSidebar(false);
+            return confirmDiscardSettings().then((discard) => {
+                if (!discard || state.currentView !== 'settings' || settingsSaving) return;
+                settingsBaseline = null;
+                return switchView(viewName);
+            });
+        }
+        clearSettingsPage();
+    }
     if (state.currentView !== 'pos' && state.currentView !== 'posDelivery') {
         state.previousView = state.currentView;
     }
@@ -520,7 +542,8 @@ function switchView(viewName) {
     // chỉ paint một lần với nội dung đầy đủ (không flash).
     renderCurrentView();
     target.classList.remove('hidden');
-    restoreViewScroll(target);
+    if (viewName === 'settings') target.scrollTop = 0;
+    else restoreViewScroll(target);
     playViewEnter(target, 'view-entering');
 }
 
@@ -1147,7 +1170,7 @@ function getModalFormInputs(modal) {
 
 function getModalSnapshotState(modal) {
     if (!modal) return '';
-    const inputs = getModalFormInputs(modal);
+    const inputs = getModalFormInputs(modal).filter((el) => !el.hasAttribute('data-transient'));
     const parts = inputs.map((el) => {
         if (el.type === 'checkbox' || el.type === 'radio') {
             return `${el.name || el.id}:${el.checked}`;
@@ -1244,6 +1267,7 @@ async function closeModalWithCheck(modalId, force = false) {
     }
     if (mid === 'bank-account-modal') resetBankPicker();
     if (mid === 'bank-opening-modal') resetBankOpening();
+    if (mid === 'telegram-ai-modal') resetTelegramWorkspace();
     clearModalSnapshot(mid);
     modal.classList.add('hidden');
     return true;
@@ -1790,7 +1814,6 @@ function openEditCurrentBranchFromSettings(event) {
         event.stopPropagation();
         event.preventDefault();
     }
-    document.getElementById('settings-modal')?.classList.add('hidden');
     const cur = getCurrentBranch();
     const targetBranch =
         cur === ALL_BRANCHES
@@ -19397,6 +19420,7 @@ async function saveNewImport() {
 }
 window.addEventListener('beforeunload', (event) => {
     if (
+        (state.currentView === 'settings' && (settingsSaving || settingsChanged())) ||
         currentImportItems.length ||
         importSaving ||
         importRequestId ||
@@ -21352,6 +21376,7 @@ function scaleLogoImage(imageSrc, maxWidth = 240, maxHeight = 65) {
 }
 
 function updateSettingsLogoPreview() {
+    updateSettingsActions();
     const urlInput = document.getElementById('set-logo-url');
     const textInput = document.getElementById('set-logo-text');
     const previewSvg = document.getElementById('preview-logo-svg');
@@ -21396,8 +21421,10 @@ async function handleLogoFileUpload(e) {
         showToast('Vui lòng chọn tệp hình ảnh hợp lệ (PNG, JPG, SVG, WebP).', 'warning');
         return;
     }
+    const upload = ++settingsUpload;
     const reader = new FileReader();
     reader.onload = async (loadEvt) => {
+        if (upload !== settingsUpload) return;
         const rawData = loadEvt.target.result;
         if (file.type === 'image/svg+xml') {
             const urlInput = document.getElementById('set-logo-url');
@@ -21406,6 +21433,7 @@ async function handleLogoFileUpload(e) {
             return;
         }
         const scaled = await scaleLogoImage(rawData, 240, 65);
+        if (upload !== settingsUpload) return;
         const urlInput = document.getElementById('set-logo-url');
         if (urlInput) urlInput.value = scaled;
         updateSettingsLogoPreview();
@@ -21415,12 +21443,14 @@ async function handleLogoFileUpload(e) {
 }
 
 function clearSettingsLogoImage() {
+    settingsUpload++;
     const urlInput = document.getElementById('set-logo-url');
     if (urlInput) urlInput.value = '';
     updateSettingsLogoPreview();
 }
 
 function resetSettingsLogoToDefault() {
+    settingsUpload++;
     const urlInput = document.getElementById('set-logo-url');
     const textInput = document.getElementById('set-logo-text');
     if (urlInput) urlInput.value = '';
@@ -21436,28 +21466,119 @@ function setStatusPill(el, active, activeText, inactiveText) {
         : 'px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#F7F7F7] text-[#646B72] border border-[#E6EAED] shrink-0';
 }
 
-function switchSettingsTab(tab = 'general') {
-    const allowed = ['general', 'payment', 'integrations', 'system'];
-    const target = allowed.includes(tab) ? tab : 'general';
-    allowed.forEach((key) => {
-        const panel = document.getElementById(`settings-tab-panel-${key}`);
-        if (panel) panel.classList.toggle('hidden', key !== target);
-        const btn = document.getElementById(`settings-tab-btn-${key}`);
-        if (!btn) return;
-        if (key === target) {
-            btn.className =
-                'settings-tab-btn flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12.5px] font-bold bg-[#FFF6EE] text-[#E04F16] border border-[#FED7AA] whitespace-nowrap transition text-left';
-        } else {
-            btn.className =
-                'settings-tab-btn flex items-center gap-2.5 px-3 py-2 rounded-xl text-[12.5px] font-medium text-[#646B72] hover:text-[#092C4C] hover:bg-white border border-transparent whitespace-nowrap transition text-left';
-        }
+const settingsTabs = ['general', 'payment', 'integrations', 'system'];
+
+// Entering the shared page never grants the right to read or save store settings.
+function canOpenSettingsPage() {
+    return hasPermission('settings') || hasPermission('users');
+}
+
+function updateSettingsPermissions() {
+    const configure = hasPermission('settings');
+    const staff = document.getElementById('settings-staff');
+    if (staff) staff.hidden = !hasPermission('users');
+    document
+        .querySelectorAll('#settings-form [data-settings-only], #settings-form .settings-tabs')
+        .forEach((el) => {
+            el.hidden = !configure;
+        });
+}
+
+function mountSettingsForm() {
+    const page = document.getElementById('view-settings');
+    const form = document.getElementById('settings-form');
+    if (!page || !form) return;
+    page.append(form);
+    form.hidden = false;
+}
+if (typeof document !== 'undefined' && document.getElementById?.('settings-form'))
+    mountSettingsForm();
+else window.addEventListener('DOMContentLoaded', mountSettingsForm, { once: true });
+
+let settingsTab = 'general';
+let settingsBaseline = null;
+let settingsSaving = false;
+let settingsUpload = 0;
+
+function settingsChanged() {
+    return (
+        settingsBaseline !== null &&
+        getModalSnapshotState(document.getElementById('settings-form')) !== settingsBaseline
+    );
+}
+
+function updateSettingsActions() {
+    const status = document.getElementById('settings-page-status');
+    if (!status) return;
+    const dirty = settingsChanged();
+    const editable = settingsTab === 'general' || settingsTab === 'payment';
+    const save = document.getElementById('settings-save');
+    const reset = document.getElementById('settings-reset');
+    save.disabled = reset.disabled = !dirty || settingsSaving;
+    save.parentElement.hidden = !editable && !dirty && !settingsSaving;
+    status.textContent = settingsSaving ? 'Đang lưu…' : dirty ? 'Có thay đổi chưa lưu' : '';
+}
+
+function confirmDiscardSettings() {
+    return askAction({
+        title: 'Bỏ thay đổi chưa lưu?',
+        message: 'Các thay đổi trong trang Thiết lập sẽ không được lưu.',
+        confirmText: 'Bỏ thay đổi'
     });
 }
 
-function openBankSettingsFromModal() {
-    closeModalWithCheck('settings-modal');
-    if (typeof switchView === 'function') switchView('bank');
-    if (typeof switchBankTab === 'function') switchBankTab('accounts');
+function clearSettingsPage() {
+    settingsUpload++;
+    settingsBaseline = null;
+    settingsTab = 'general';
+    document.getElementById('settings-form')?.reset();
+    document.getElementById('preview-logo-img')?.removeAttribute('src');
+}
+
+async function resetSettingsPage() {
+    if (settingsSaving || !settingsChanged() || !(await confirmDiscardSettings())) return;
+    if (state.currentView === 'settings' && !settingsSaving) renderSettingsPage(true);
+}
+
+function settingsTabKey(event) {
+    const i = settingsTabs.indexOf(settingsTab);
+    const next = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: settingsTabs.length - 1 }[
+        event.key
+    ];
+    if (!Number.isInteger(next)) return;
+    event.preventDefault();
+    switchSettingsTab(settingsTabs[(next + settingsTabs.length) % settingsTabs.length]);
+    document.getElementById(`settings-tab-btn-${settingsTab}`).focus();
+}
+
+function switchSettingsTab(tab = 'general') {
+    if (!canOpenSettingsPage()) return;
+    const target = !hasPermission('settings')
+        ? 'system'
+        : settingsTabs.includes(tab)
+          ? tab
+          : 'general';
+    settingsTab = target;
+    settingsTabs.forEach((key) => {
+        const panel = document.getElementById(`settings-tab-panel-${key}`);
+        const btn = document.getElementById(`settings-tab-btn-${key}`);
+        if (!btn || !panel) return;
+        const active = key === target;
+        panel.classList.toggle('hidden', !active);
+        panel.setAttribute('role', 'tabpanel');
+        panel.setAttribute('aria-labelledby', btn.id);
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-controls', panel.id);
+        btn.setAttribute('aria-selected', String(active));
+        btn.tabIndex = active ? 0 : -1;
+        if (active) btn.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    });
+    updateSettingsActions();
+}
+
+async function openBankSettingsPage() {
+    await switchView('bank');
+    if (state.currentView === 'bank') switchBankTab('accounts');
 }
 
 function refreshSettingsStatusBadges() {
@@ -21508,13 +21629,27 @@ function refreshSettingsStatusBadges() {
         .catch(() => {});
 }
 
-function openSettingsModal(initialTab = 'general') {
-    const modal = document.getElementById('settings-modal');
-    if (!modal) return;
-    const s = KVStore.data.settings;
-    document.getElementById('set-store-name').value = s.storeName || '';
+function openSettingsPage(initialTab = 'general') {
+    switchView('settings');
+    if (state.currentView === 'settings' && hasPermission('settings')) {
+        switchSettingsTab(initialTab);
+        document.getElementById('view-settings').scrollTop = 0;
+    }
+}
+
+function renderSettingsPage(force = false) {
+    updateSettingsPermissions();
+    if (!hasPermission('settings')) {
+        clearSettingsPage();
+        if (hasPermission('users')) switchSettingsTab('system');
+        return;
+    }
+    const s = KVStore.data.settings || {};
+    // Background refreshes and child editors must not replace an unfinished draft.
     document.getElementById('set-branch').value = s.branch || '';
-    document.getElementById('set-branch').readOnly = true;
+    if (!force && (settingsSaving || settingsChanged())) return;
+    settingsUpload++;
+    document.getElementById('set-store-name').value = s.storeName || '';
     document.getElementById('set-phone').value = s.phone || '';
     document.getElementById('set-hotline').value = s.hotline || '';
     document.getElementById('set-address').value = s.address || '';
@@ -21531,49 +21666,58 @@ function openSettingsModal(initialTab = 'general') {
     const logoTextEl = document.getElementById('set-logo-text');
     if (logoTextEl) logoTextEl.value = s.logoText !== undefined ? s.logoText : 'NKiot';
 
+    settingsBaseline = getModalSnapshotState(document.getElementById('settings-form'));
     updateSettingsLogoPreview();
-    switchSettingsTab(initialTab);
-    modal.classList.remove('hidden');
-    captureModalSnapshot('settings-modal');
+    switchSettingsTab(settingsTab);
     refreshSettingsStatusBadges();
 }
 
-async function saveSettingsFromModal(e) {
+async function saveSettingsPage(e) {
     e.preventDefault();
-    const s = KVStore.data.settings;
-    s.storeName = normalizeTitleCase(document.getElementById('set-store-name').value);
-    sessionStorage.setItem('minikiot_branch', getCurrentBranch());
-    s.phone = document.getElementById('set-phone').value.trim();
-    s.hotline = document.getElementById('set-hotline').value.trim();
-    s.address = normalizeTitleCase(document.getElementById('set-address').value);
-    s.bankCode = document.getElementById('set-bank-code').value.trim();
-    s.bankName = document.getElementById('set-bank-name').value.trim();
-    s.bankAccount = document.getElementById('set-bank-account').value.trim();
-    s.bankOwner = document.getElementById('set-bank-owner').value.trim();
-
-    const catalogBaseEl = document.getElementById('set-catalog-base-url');
-    if (catalogBaseEl) s.catalogBaseUrl = catalogBaseEl.value.trim().replace(/\/+$/, '');
-
-    const logoUrlEl = document.getElementById('set-logo-url');
-    const rawLogoUrl = logoUrlEl ? logoUrlEl.value.trim() : '';
-    if (rawLogoUrl) {
-        s.logoUrl = await scaleLogoImage(rawLogoUrl, 240, 65);
-    } else {
-        s.logoUrl = '';
-    }
-
-    const logoTextEl = document.getElementById('set-logo-text');
-    if (logoTextEl) s.logoText = logoTextEl.value.trim();
-
+    if (
+        state.currentView !== 'settings' ||
+        !hasPermission('settings') ||
+        settingsSaving ||
+        !settingsChanged()
+    )
+        return;
+    const form = document.getElementById('settings-form');
+    const previous = KVStore.data.settings;
+    const s = { ...previous };
+    settingsSaving = true;
+    settingsUpload++;
+    form.inert = true;
+    updateSettingsActions();
     try {
-        setModalSubmitting('settings-modal', true);
+        const field = (id) => document.getElementById(`set-${id}`).value.trim();
+        s.storeName = normalizeTitleCase(field('store-name'));
+        s.phone = field('phone');
+        s.hotline = field('hotline');
+        s.address = normalizeTitleCase(field('address'));
+        s.bankCode = field('bank-code');
+        s.bankName = field('bank-name');
+        s.bankAccount = field('bank-account');
+        s.bankOwner = field('bank-owner');
+        s.catalogBaseUrl = field('catalog-base-url').replace(/\/+$/, '');
+        s.logoText = field('logo-text');
+        const rawLogoUrl = field('logo-url');
+        if (rawLogoUrl !== previous.logoUrl) {
+            s.logoUrl = rawLogoUrl ? await scaleLogoImage(rawLogoUrl, 240, 65) : '';
+        }
+        if (previous !== KVStore.data.settings || !hasPermission('settings')) {
+            throw new Error('Dữ liệu đã thay đổi. Vui lòng kiểm tra lại trước khi lưu.');
+        }
+        sessionStorage.setItem('minikiot_branch', getCurrentBranch());
+        s.branch = previous.branch;
+        KVStore.data.settings = s;
         await KVStore.save();
         renderAppLogo();
-        clearModalSnapshot('settings-modal');
-        document.getElementById('settings-modal').classList.add('hidden');
-        showToast('Đã lưu thiết lập cửa hàng & logo!', 'success');
+        renderSettingsPage(true);
+        showToast('Đã lưu thiết lập.', 'success');
     } finally {
-        setModalSubmitting('settings-modal', false);
+        settingsSaving = false;
+        form.inert = false;
+        updateSettingsActions();
     }
 }
 
@@ -22214,6 +22358,8 @@ function showLoginScreen(show) {
     if (!el) return;
     if (show) {
         if (bankContext) clearBankData();
+        clearSettingsPage();
+        document.getElementById('view-settings')?.classList.add('hidden');
         el.classList.remove('hidden');
         if (mgmt) mgmt.classList.add('hidden');
         if (pos) pos.classList.add('hidden');
@@ -22262,7 +22408,9 @@ function navigateAfterLogin() {
         { perm: 'suppliers', view: 'suppliers' },
         { perm: 'customers', view: 'customers' },
         { perm: 'cashbook', view: 'cashbook' },
-        { perm: 'reports', view: 'reports' }
+        { perm: 'reports', view: 'reports' },
+        { perm: 'settings', view: 'settings' },
+        { perm: 'users', view: 'settings' }
     ];
     const match = candidates.find((c) => hasPermission(c.perm));
     if (match) switchView(match.view);
@@ -22279,6 +22427,11 @@ function toggleLoginPasswordVisibility() {
 }
 
 async function handleLogout() {
+    if (
+        state.currentView === 'settings' &&
+        (settingsSaving || (settingsChanged() && !(await confirmDiscardSettings())))
+    )
+        return;
     try {
         await KVStore.request('/api/logout', { method: 'POST', body: '{}' });
     } catch (error) {
@@ -22434,10 +22587,15 @@ function applyUserPermissionsToUI() {
     if (navReports) navReports.style.display = hasPermission('reports') ? '' : 'none';
 
     const navSettings = document.getElementById('nav-settings');
-    if (navSettings) navSettings.style.display = hasPermission('settings') ? '' : 'none';
-
-    const navStaff = document.getElementById('nav-staff');
-    if (navStaff) navStaff.style.display = hasPermission('users') ? '' : 'none';
+    if (navSettings) navSettings.style.display = canOpenSettingsPage() ? '' : 'none';
+    updateSettingsPermissions();
+    if (state.currentView === 'settings' && !canOpenSettingsPage()) {
+        clearSettingsPage();
+        document.getElementById('view-settings')?.classList.add('hidden');
+        navigateAfterLogin();
+    } else if (state.currentView === 'settings') {
+        renderSettingsPage();
+    }
 
     // Sync RBAC visibility for every item inside sidebar submenus and quick-create popover
     ['hanghoa-mega-menu', 'muahang-mega-menu', 'quick-create-menu'].forEach((menuId) => {
@@ -22469,7 +22627,7 @@ function applyUserPermissionsToUI() {
         purchases: () => hasPermission('imports') || hasPermission('suppliers'),
         finance: () =>
             hasPermission('customers') || hasPermission('cashbook') || hasPermission('reports'),
-        system: () => hasPermission('settings') || hasPermission('users')
+        system: canOpenSettingsPage
     };
     Object.entries(sidebarGroupChecks).forEach(([groupKey, isVisible]) => {
         const show = isVisible();
@@ -22483,15 +22641,6 @@ function applyUserPermissionsToUI() {
 
     const posNavBtn = document.getElementById('pos-nav-btn');
     if (posNavBtn) posNavBtn.style.display = hasPermission('pos') ? '' : 'none';
-
-    const btnSettings = document.getElementById('btn-header-settings');
-    if (btnSettings) btnSettings.style.display = hasPermission('settings') ? '' : 'none';
-
-    const btnMenuSettings = document.getElementById('btn-menu-settings');
-    if (btnMenuSettings) btnMenuSettings.style.display = hasPermission('settings') ? '' : 'none';
-
-    const btnStaffMgmt = document.getElementById('btn-menu-staff-mgmt');
-    if (btnStaffMgmt) btnStaffMgmt.style.display = hasPermission('users') ? '' : 'none';
 
     // Synchronize top branch selector with user's branch & lock status
     renderBranchSelector();
@@ -22518,6 +22667,8 @@ function goToManagementFromPos() {
         switchView('cashbook');
     } else if (hasPermission('reports')) {
         switchView('reports');
+    } else if (canOpenSettingsPage()) {
+        switchView('settings');
     } else {
         showToast('Bạn chỉ có quyền thao tác trên màn hình Bán hàng (POS)!', 'warning');
     }
@@ -23082,7 +23233,7 @@ saveCustomerFromModal = guardMutation(saveCustomerFromModal);
 deleteCustomer = guardMutation(deleteCustomer);
 saveSupplierFromModal = guardMutation(saveSupplierFromModal);
 deleteSupplier = guardMutation(deleteSupplier);
-saveSettingsFromModal = guardMutation(saveSettingsFromModal);
+saveSettingsPage = guardMutation(saveSettingsPage);
 saveBillCustomConfig = guardMutation(saveBillCustomConfig);
 saveStaffSubmit = guardMutation(saveStaffSubmit);
 toggleStaffStatus = guardMutation(toggleStaffStatus);
@@ -24148,29 +24299,234 @@ const TELEGRAM_AI_PRESETS = {
     ollama: { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' }
 };
 
+const tgEl = (id) => document.getElementById(`tg-ai-${id}`);
+const tgTabs = ['overview', 'config', 'analysis', 'links', 'log'];
+const tgLabels = {
+    sales: 'Doanh thu và lãi gộp',
+    supplier_sales: 'Đơn bán theo nhà cung cấp',
+    staff: 'Doanh số thu ngân',
+    customers: 'Sức mua khách hàng',
+    cash: 'Thu chi',
+    inventory: 'Tồn kho',
+    imei: 'Lịch sử IMEI',
+    propose_sale_order: 'Hóa đơn',
+    propose_cashbook_voucher: 'Phiếu thu chi',
+    propose_customer_debt_payment: 'Thu nợ',
+    propose_supplier_debt_payment: 'Trả nợ',
+    propose_public_catalog: 'Catalog'
+};
+const tgUi = {
+    version: 0,
+    ready: false,
+    users: [],
+    links: [],
+    tab: 'overview',
+    pair: 0,
+    report: 0
+};
+const telegramPost = (action, payload) =>
+    KVStore.request(`/api/telegram/${action}`, {
+        method: 'POST',
+        body: JSON.stringify(payload)
+    });
+
+function telegramStatus(text, error = false) {
+    tgEl('config-status').textContent = text;
+    tgEl('config-status').classList.toggle('tg-error', error);
+}
+
+function telegramDate(value) {
+    return value && Number.isFinite(Date.parse(value))
+        ? new Date(value).toLocaleString('vi-VN')
+        : 'Chưa ghi nhận';
+}
+
+function resetTelegramWorkspace() {
+    tgUi.version++;
+    tgUi.ready = false;
+    tgUi.users = [];
+    tgUi.links = [];
+    clearTelegramPair();
+    clearTelegramReport();
+    document.getElementById('telegram-ai-form').reset();
+    for (const id of [
+        'links-list',
+        'pair-user',
+        'pair-role',
+        'log',
+        'answer',
+        'overview-state',
+        'levels',
+        'secrets'
+    ])
+        tgEl(id).replaceChildren();
+    tgEl('content').inert = true;
+    tgEl('content').hidden = true;
+    tgEl('save').disabled = true;
+    tgEl('retry').hidden = true;
+    tgEl('links-count').textContent = '—';
+    tgEl('status-badge').textContent = 'Đang tải…';
+    tgEl('content')
+        .querySelectorAll('details')
+        .forEach((el) => {
+            el.open = false;
+        });
+}
+
+function telegramOverview(cfg) {
+    tgUi.config = cfg;
+    tgEl('secrets').textContent = formatTelegramConfigStatus(cfg);
+    tgEl('health-bot').textContent = cfg.hasBotToken
+        ? 'Đã lưu token · Chưa kiểm tra'
+        : 'Chưa lưu token';
+    tgEl('health-webhook').textContent = cfg.webhookUrl
+        ? 'Đã đặt địa chỉ · Chưa kiểm tra'
+        : 'Chưa đặt tên miền';
+    tgEl('model-label').textContent = `Mô hình AI · ${cfg.llmModel || 'Chưa đặt'}`;
+    tgEl('health-ai').textContent = 'Chưa kiểm tra';
+    for (const kind of ['ai', 'bot', 'webhook']) tgEl(`health-${kind}`).className = 'tg-note';
+    const levels = [
+        cfg.allowReadTools !== false && 'Cấp 1 · Tra cứu',
+        cfg.allowWriteActions !== false && 'Cấp 2 · Có xác nhận',
+        cfg.analysisEnabled && `Cấp 3 · ${cfg.analysisScopes?.length || 0} nhóm`
+    ];
+    tgEl('levels').textContent = levels.filter(Boolean).join('   /   ') || 'Chưa bật cấp nào';
+    tgEl('ask').disabled = !cfg.analysisEnabled;
+    tgEl('answer').textContent = cfg.analysisEnabled
+        ? ''
+        : 'Bật và lưu Cấp 3 trong Phân quyền AI để thử.';
+    updateTelegramStatusBadge(cfg);
+}
+
+function telegramFormChanged() {
+    if (!tgUi.ready) return;
+    const dirty = isModalDirty('telegram-ai-modal');
+    tgEl('save').hidden = !dirty && !['config', 'analysis'].includes(tgUi.tab);
+    tgEl('save').disabled = !dirty;
+    telegramStatus(dirty ? 'Có thay đổi chưa lưu trên các tab.' : '');
+    updateTelegramAnalysisFields();
+}
+
 function updateTelegramAnalysisFields() {
     const fields = document.getElementById('tg-ai-analysis-fields');
     fields.disabled = !document.getElementById('tg-ai-analysis-enabled').checked;
-    fields.classList.toggle('opacity-50', fields.disabled);
+    const disabled = fields.disabled || !fields.querySelector('[value="sales"]').checked;
+    tgEl('supplier-sales').disabled = disabled;
+    tgEl('cross-note').textContent =
+        (disabled ? 'Bật Cấp 3 và chọn Doanh thu, lãi gộp và sản phẩm. ' : '') +
+        'Cần quyền Báo cáo, Nhà cung cấp, Nhập hàng và Hóa đơn. Khớp IMEI xác định từng máy; trùng mã hàng chỉ gợi ý nguồn.';
 }
 
-function switchTelegramAiTab(tab = 'config') {
-    const tabs = ['config', 'links', 'analysis'];
-    const target = tabs.includes(tab) ? tab : 'config';
-    tabs.forEach((key) => {
+function telegramTabKey(event) {
+    const i = tgTabs.indexOf(tgUi.tab);
+    const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tgTabs.length - 1 }[
+        event.key
+    ];
+    if (!Number.isInteger(next)) return;
+    event.preventDefault();
+    switchTelegramAiTab(tgTabs[(next + tgTabs.length) % tgTabs.length]);
+    tgEl(`tab-btn-${tgUi.tab}`).focus();
+}
+
+function switchTelegramAiTab(tab = 'overview') {
+    const target = tgTabs.includes(tab) ? tab : 'overview';
+    tgUi.tab = target;
+    tgTabs.forEach((key) => {
         const panel = document.getElementById(`tg-ai-tab-panel-${key}`);
-        if (panel) panel.classList.toggle('hidden', key !== target);
         const btn = document.getElementById(`tg-ai-tab-btn-${key}`);
-        if (!btn) return;
         const active = key === target;
-        btn.setAttribute('aria-pressed', String(active));
-        btn.classList.toggle('bg-white', active);
-        btn.classList.toggle('text-[#E04F16]', active);
-        btn.classList.toggle('font-bold', active);
-        btn.classList.toggle('shadow-2xs', active);
-        btn.classList.toggle('text-[#646B72]', !active);
-        btn.classList.toggle('font-medium', !active);
+        panel.classList.toggle('hidden', !active);
+        panel.setAttribute('role', 'tabpanel');
+        panel.setAttribute('aria-labelledby', btn.id);
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-controls', panel.id);
+        btn.setAttribute('aria-selected', String(active));
+        btn.tabIndex = active ? 0 : -1;
+        if (active) btn.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     });
+    tgEl('content').scrollTop = 0;
+    telegramFormChanged();
+    if (target === 'log' && tgUi.ready) loadTelegramLog();
+}
+
+async function checkTelegramConnection(kind, btn) {
+    if (isModalDirty('telegram-ai-modal'))
+        return telegramStatus('Lưu cấu hình trước khi kiểm tra.', true);
+    const version = tgUi.version;
+    const result = tgEl(`health-${kind}`);
+    result.textContent = 'Đang kiểm tra…';
+    btn.disabled = true;
+    try {
+        const res = await telegramPost('check-connection', { kind });
+        if (version !== tgUi.version) return;
+        result.textContent = `${res.message} · ${new Date().toLocaleTimeString('vi-VN')}`;
+        result.className = 'tg-note tg-success';
+        telegramStatus(result.textContent);
+    } catch (error) {
+        if (version !== tgUi.version) return;
+        result.className = 'tg-note tg-error';
+        result.textContent = error.message;
+        telegramStatus(error.message, true);
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+async function previewTelegramQuestion(btn) {
+    const question = tgEl('question').value.trim();
+    const out = tgEl('answer');
+    if (!question) {
+        tgEl('question').focus();
+        out.textContent = 'Nhập câu hỏi để thử.';
+        return;
+    }
+    if (isModalDirty('telegram-ai-modal')) {
+        out.textContent = 'Lưu cấu hình trước khi thử.';
+        return;
+    }
+    const version = tgUi.version;
+    btn.disabled = true;
+    out.textContent = 'Đang phân tích…';
+    try {
+        const result = await telegramPost('preview-question', { question });
+        if (version !== tgUi.version) return;
+        const sources = result.used.map((key) => tgLabels[key] || key).join(', ');
+        out.textContent = `${result.reply || 'Model không trả lời.'}\n\n${sources ? `Công cụ đã gọi: ${sources}` : 'Model chưa truy vấn dữ liệu.'}`;
+    } catch (error) {
+        if (version === tgUi.version) out.textContent = error.message;
+    } finally {
+        if (version === tgUi.version) btn.disabled = false;
+    }
+}
+
+async function loadTelegramLog() {
+    const el = tgEl('log');
+    const version = tgUi.version;
+    el.textContent = 'Đang tải…';
+    try {
+        const { entries } = await KVStore.request('/api/telegram/analysis-log');
+        if (version !== tgUi.version) return;
+        el.textContent = entries.length ? '' : 'Chưa có lượt phân tích Cấp 3.';
+        for (const entry of entries) {
+            const row = document.createElement('div');
+            row.className = 'tg-row';
+            const text = document.createElement('div');
+            text.textContent = `${entry.name} · ${tgLabels[entry.scope] || entry.scope}`;
+            const date = document.createElement('p');
+            date.className = 'tg-note';
+            date.textContent = telegramDate(entry.at);
+            text.append(date);
+            const result = document.createElement('span');
+            result.className = entry.ok ? 'tg-success' : 'tg-error';
+            result.textContent = entry.ok
+                ? `Thành công · ${entry.count ?? 0} dòng`
+                : 'Không thực hiện được';
+            row.append(text, result);
+            el.append(row);
+        }
+    } catch (error) {
+        if (version === tgUi.version) el.textContent = error.message;
+    }
 }
 
 function applyTelegramAiPreset(provider) {
@@ -24180,6 +24536,8 @@ function applyTelegramAiPreset(provider) {
     const modelEl = document.getElementById('tg-ai-llm-model');
     if (baseEl) baseEl.value = preset.baseUrl;
     if (modelEl) modelEl.value = preset.model;
+    tgEl('base-details').open = true;
+    telegramFormChanged();
     showToast(`Đã điền mẫu cấu hình ${provider.toUpperCase()}.`, 'info');
 }
 
@@ -24200,10 +24558,35 @@ async function copyTelegramWebhookUrl() {
     await copyTextToClipboard(val, 'Đã sao chép URL Webhook Telegram!');
 }
 
+function telegramAccess(user) {
+    if (!user) return 'Tài khoản không còn hoạt động.';
+    const tools = user.tools || [];
+    const descriptions = (prefix) =>
+        tools
+            .filter((k) => k.startsWith(prefix))
+            .map((k) => tgLabels[k.replace(/^analyze_/, '')] || k)
+            .join(', ') || 'Không';
+    return [
+        `${user.roleName || user.role} · ${user.branches?.join(', ') || user.branch || 'Chưa có chi nhánh'}`,
+        `Cấp 1: ${tgUi.config?.allowReadTools === false ? 'Tắt' : 'Theo quyền nghiệp vụ'}`,
+        `Cấp 2: ${descriptions('propose_')}`,
+        `Cấp 3: ${descriptions('analyze_')}`
+    ].join('\n');
+}
+
 function renderTelegramAiLinks(links = []) {
     const box = document.getElementById('tg-ai-links-list');
     const countEl = document.getElementById('tg-ai-links-count');
     const list = Array.isArray(links) ? links : [];
+    tgUi.links = list;
+    clearTelegramReport();
+    const recent = list
+        .map((l) => l.lastActiveAt)
+        .filter(Boolean)
+        .sort()
+        .at(-1);
+    tgEl('overview-state').textContent =
+        `${list.length} tài khoản đã liên kết · Hoạt động gần nhất: ${telegramDate(recent)}`;
     if (countEl) countEl.textContent = String(list.length);
     if (!box) return;
     if (!list.length) {
@@ -24220,8 +24603,9 @@ function renderTelegramAiLinks(links = []) {
                     ${l.telegramUsername ? renderHTML`<span class="ml-1 text-sky-700 font-medium">@${l.telegramUsername}</span>` : ''}
                 </div>
                 <div class="text-[11px] text-[#646B72]">
-                    Chi nhánh: ${l.branch || ''} • TG ID: ${l.telegramUserId}
+                    ID Telegram: ${l.telegramUserId} · Hoạt động: ${telegramDate(l.lastActiveAt)}
                 </div>
+                <details><summary>Xem quyền đã lưu</summary><p class="tg-note">${telegramAccess(tgUi.users.find((u) => u.id === l.userId))}</p></details>
             </div>
             <button
                 type="button"
@@ -24260,13 +24644,15 @@ function updateTelegramStatusBadge(cfg = {}) {
     );
 }
 
-async function openTelegramAiModal(initialTab = 'config') {
-    if (typeof hasPermission === 'function' && !hasPermission('settings')) {
+async function openTelegramAiModal(initialTab = 'overview') {
+    if (getCurrentUser()?.role !== 'admin' || !hasPermission('settings')) {
         showToast('Chỉ Quản trị viên mới có quyền cấu hình Trợ lý AI & Telegram.', 'error');
         return;
     }
     const modal = document.getElementById('telegram-ai-modal');
     if (!modal) return;
+    resetTelegramWorkspace();
+    const version = tgUi.version;
     switchTelegramAiTab(initialTab);
     modal.classList.remove('hidden');
     const status = document.getElementById('tg-ai-config-status');
@@ -24275,7 +24661,11 @@ async function openTelegramAiModal(initialTab = 'config') {
     if (status) status.textContent = 'Đang tải cấu hình Trợ lý AI & Telegram…';
     try {
         const res = await KVStore.request('/api/telegram/config');
+        if (version !== tgUi.version) return;
         const cfg = res.config || {};
+        tgUi.users = res.users || [];
+        tgEl('allow-read').checked = cfg.allowReadTools !== false;
+        tgEl('supplier-sales').checked = cfg.allowSupplierSales !== false;
         document.getElementById('tg-ai-enabled').checked = Boolean(cfg.enabled);
         const defaultOrigin =
             typeof window !== 'undefined' && window.location?.origin?.startsWith('https://')
@@ -24297,7 +24687,7 @@ async function openTelegramAiModal(initialTab = 'config') {
         });
         updateTelegramAnalysisFields();
         updateTelegramWebhookPreview();
-        updateTelegramStatusBadge(cfg);
+        telegramOverview(cfg);
 
         const userSelect = document.getElementById('tg-ai-pair-user');
         if (userSelect) {
@@ -24307,20 +24697,34 @@ async function openTelegramAiModal(initialTab = 'config') {
                     renderHTML`<option value="${u.id}">${u.name} (@${u.username}) — ${u.roleName || u.role}</option>`
             );
             userSelect.innerHTML = trustedHTML(opts.map(String).join(''));
+            userSelect.prepend(new Option('Chọn nhân viên…', '', true, true));
+            userSelect.value = '';
+            const branches = new Set(
+                users.flatMap((u) => u.branches || [u.branch]).filter(Boolean)
+            );
+            tgEl('report-branch').replaceChildren(
+                new Option('Theo quyền từng người', ''),
+                ...Array.from(branches, (b) => new Option(b, b))
+            );
         }
         renderTelegramAiLinks(res.links || []);
-        if (status) status.textContent = formatTelegramConfigStatus(cfg);
-    } catch (error) {
-        if (status) status.textContent = error.message;
-        showToast(error.message, 'error');
-    } finally {
+        tgUi.ready = true;
+        tgEl('content').inert = false;
+        tgEl('content').hidden = false;
+        telegramPairChanged();
         captureModalSnapshot('telegram-ai-modal');
+        switchTelegramAiTab(tgUi.tab);
+    } catch (error) {
+        if (version !== tgUi.version) return;
+        telegramStatus(error.message, true);
+        tgEl('status-badge').textContent = 'Lỗi tải';
+        tgEl('retry').hidden = false;
     }
 }
 
 async function saveTelegramAiConfig(e) {
     e.preventDefault();
-    if (isModalSubmitting('telegram-ai-modal')) return;
+    if (!tgUi.ready || isModalSubmitting('telegram-ai-modal')) return;
     const analysisEnabled = document.getElementById('tg-ai-analysis-enabled').checked;
     const analysisScopes = Array.from(
         document.querySelectorAll('#tg-ai-analysis-fields input:checked'),
@@ -24335,6 +24739,8 @@ async function saveTelegramAiConfig(e) {
     const status = document.getElementById('tg-ai-config-status');
     const submitBtn = document.querySelector('#telegram-ai-form button[type="submit"]');
     setModalSubmitting('telegram-ai-modal', true);
+    tgEl('content').inert = true;
+    telegramStatus('Đang lưu…');
     if (submitBtn) submitBtn.disabled = true;
     try {
         const input = {
@@ -24349,6 +24755,8 @@ async function saveTelegramAiConfig(e) {
             llmApiKey: document.getElementById('tg-ai-llm-api-key')?.value || '',
             analysisEnabled,
             analysisScopes,
+            allowReadTools: tgEl('allow-read').checked,
+            allowSupplierSales: tgEl('supplier-sales').checked,
             allowWriteActions: Boolean(document.getElementById('tg-ai-allow-write')?.checked)
         };
         const res = await KVStore.request('/api/telegram/config', {
@@ -24359,8 +24767,24 @@ async function saveTelegramAiConfig(e) {
         document.getElementById('tg-ai-webhook-secret').value = '';
         document.getElementById('tg-ai-llm-api-key').value = '';
         updateTelegramWebhookPreview();
-        updateTelegramStatusBadge(res.config || {});
-        if (status) status.textContent = formatTelegramConfigStatus(res.config || {});
+        tgUi.version++;
+        clearTelegramPair();
+        telegramOverview(res.config || {});
+        clearTelegramReport();
+        try {
+            const latest = await KVStore.request('/api/telegram/config');
+            tgUi.users = latest.users || [];
+            renderTelegramAiLinks(latest.links || []);
+            telegramPairChanged();
+            telegramStatus('Đã lưu cấu hình.');
+        } catch {
+            tgUi.users = [];
+            tgEl('pair-btn').disabled = true;
+            tgEl('pair-role').textContent = '';
+            tgEl('links-list').replaceChildren();
+            tgEl('retry').hidden = false;
+            telegramStatus('Đã lưu. Tải lại để xem quyền mới nhất.', true);
+        }
         showToast('Đã lưu cấu hình Trợ lý AI & Telegram.', 'success');
         captureModalSnapshot('telegram-ai-modal');
         refreshSettingsStatusBadges();
@@ -24369,11 +24793,14 @@ async function saveTelegramAiConfig(e) {
         showToast(error.message, 'error');
     } finally {
         setModalSubmitting('telegram-ai-modal', false);
-        if (submitBtn) submitBtn.disabled = false;
+        tgEl('content').inert = false;
+        if (submitBtn) submitBtn.disabled = !isModalDirty('telegram-ai-modal');
     }
 }
 
 async function registerTelegramWebhook() {
+    if (isModalDirty('telegram-ai-modal'))
+        return telegramStatus('Lưu cấu hình trước khi đăng ký webhook.', true);
     const btn = document.getElementById('tg-ai-register-webhook-btn');
     const status = document.getElementById('tg-ai-config-status');
     if (btn) btn.disabled = true;
@@ -24385,8 +24812,8 @@ async function registerTelegramWebhook() {
                 botToken: document.getElementById('tg-ai-bot-token')?.value || ''
             })
         });
-        updateTelegramStatusBadge(res.config || {});
-        if (status) status.textContent = formatTelegramConfigStatus(res.config || {});
+        telegramOverview(res.config || {});
+        telegramStatus('Đã đăng ký webhook. Kiểm tra lại trong Tổng quan.');
         showToast(
             `Đã đăng ký Webhook cho @${res.result?.botUsername || 'bot'} thành công!`,
             'success'
@@ -24424,25 +24851,49 @@ async function testTelegramLlm() {
     }
 }
 
+function clearTelegramPair() {
+    tgUi.pair++;
+    clearInterval(tgUi.timer);
+    tgEl('pair-result').replaceChildren();
+    tgEl('pair-result').classList.add('hidden');
+    tgEl('pair-btn').disabled = !tgEl('pair-user').value;
+}
+
+function telegramPairChanged() {
+    clearTelegramPair();
+    const user = tgUi.users.find((u) => u.id === tgEl('pair-user').value);
+    tgEl('pair-btn').disabled = !user;
+    tgEl('pair-role').textContent = user
+        ? `${telegramAccess(user)}\nMã dùng một lần trong 10 phút. Tạo mã mới sẽ hủy mã cũ của nhân viên này.`
+        : 'Chọn nhân viên để xem quyền đã lưu trước khi tạo mã.';
+}
+
 async function generateTelegramPairCode() {
     const userId = document.getElementById('tg-ai-pair-user')?.value || '';
     const box = document.getElementById('tg-ai-pair-result');
-    if (!userId) {
+    if (!userId || !tgUi.users.some((u) => u.id === userId)) {
         showToast('Chọn nhân viên cần liên kết.', 'warning');
         return;
     }
+    if (isModalDirty('telegram-ai-modal'))
+        return telegramStatus('Lưu thay đổi trước khi tạo mã.', true);
+    clearTelegramPair();
+    const ticket = tgUi.pair;
+    tgEl('pair-btn').disabled = true;
     try {
         const res = await KVStore.request('/api/telegram/pair-code', {
             method: 'POST',
             body: JSON.stringify({ userId })
         });
         const pair = res.pair || {};
+        if (ticket !== tgUi.pair || tgEl('pair-user').value !== userId) return;
         const cmd = `/link ${pair.code}`;
         if (box) {
             box.classList.remove('hidden');
             box.innerHTML = renderHTML`<div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                    Gửi lệnh sau cho bot ${pair.botUsername ? renderHTML`<strong>@${pair.botUsername}</strong>` : 'Telegram'} để liên kết <strong>${pair.userName || ''}</strong> (hiệu lực 10 phút):
+                    Gửi lệnh trong chat riêng với ${pair.botUsername ? renderHTML`<strong>@${pair.botUsername}</strong>` : 'bot Telegram'} để liên kết <strong>${pair.userName || ''}</strong>.
+                    <div id="tg-ai-countdown" role="timer"></div>
                     <div class="mt-1 font-mono font-bold text-[14px] text-gray-900">${cmd}</div>
                 </div>
                 <button
@@ -24454,19 +24905,80 @@ async function generateTelegramPairCode() {
                 </button>
             </div>`;
         }
-        showToast('Đã tạo mã liên kết (hiệu lực 10 phút).', 'success');
+        if (/^[A-Za-z0-9_]{5,32}$/.test(pair.botUsername || '')) {
+            const link = document.createElement('a');
+            link.href = `https://t.me/${pair.botUsername}`;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.className = 'tg-btn';
+            link.textContent = 'Mở Telegram';
+            box.append(link);
+        }
+        const expires = Date.parse(pair.expiresAt) || Date.now() + 600000;
+        let polling = false,
+            nextPoll = 0;
+        const tick = async () => {
+            if (ticket !== tgUi.pair) return;
+            const seconds = Math.ceil((expires - Date.now()) / 1000);
+            if (
+                seconds <= 0 ||
+                document.getElementById('telegram-ai-modal').classList.contains('hidden')
+            ) {
+                clearTelegramPair();
+                telegramStatus('Mã đã hết hạn. Hãy tạo mã mới.');
+                return;
+            }
+            tgEl('countdown').textContent =
+                `Còn ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+            if (polling || Date.now() < nextPoll || document.hidden) return;
+            polling = true;
+            nextPoll = Date.now() + 5000;
+            try {
+                const result = await telegramPost('pair-status', { code: pair.code, userId });
+                if (ticket !== tgUi.pair) return;
+                if (result.state === 'used') {
+                    clearTelegramPair();
+                    renderTelegramAiLinks(result.links);
+                    telegramStatus(`Đã liên kết ${pair.userName}.`);
+                } else if (result.state === 'expired') {
+                    clearTelegramPair();
+                    telegramStatus('Mã không còn hiệu lực.');
+                }
+            } catch {
+                if (ticket === tgUi.pair)
+                    telegramStatus('Chưa cập nhật được trạng thái liên kết. Đang thử lại.', true);
+            } finally {
+                polling = false;
+            }
+        };
+        tgUi.timer = setInterval(tick, 1000);
+        tick();
+        telegramStatus('Chỉ chia sẻ mã với đúng nhân viên đã chọn.');
     } catch (error) {
-        showToast(error.message, 'error');
+        if (ticket === tgUi.pair) telegramStatus(error.message, true);
+    } finally {
+        if (ticket === tgUi.pair) tgEl('pair-btn').disabled = false;
     }
 }
 
 async function unlinkTelegramAccount(telegramUserId) {
     if (!telegramUserId) return;
+    const account = tgUi.links.find((l) => String(l.telegramUserId) === String(telegramUserId));
+    if (
+        !account ||
+        !(await askAction({
+            title: `Gỡ liên kết ${account.userName}?`,
+            message: `Tài khoản Telegram ${account.telegramUsername ? '@' + account.telegramUsername : telegramUserId} sẽ mất quyền dùng bot. Mã chưa dùng và giao dịch đang chờ xác nhận sẽ bị hủy.`,
+            confirmText: 'Gỡ liên kết'
+        }))
+    )
+        return;
     try {
         const res = await KVStore.request('/api/telegram/unlink', {
             method: 'POST',
             body: JSON.stringify({ telegramUserId })
         });
+        if (tgEl('pair-user').value === account.userId) clearTelegramPair();
         renderTelegramAiLinks(res.links || []);
         showToast('Đã gỡ liên kết tài khoản Telegram.', 'success');
     } catch (error) {
@@ -24474,18 +24986,76 @@ async function unlinkTelegramAccount(telegramUserId) {
     }
 }
 
+function clearTelegramReport() {
+    tgUi.report++;
+    tgUi.confirmed = null;
+    tgEl('report-preview').textContent = '';
+    tgEl('daily-summary-btn').hidden = true;
+}
+
+async function previewTelegramReport(btn) {
+    clearTelegramReport();
+    const ticket = tgUi.report;
+    const out = tgEl('report-preview');
+    const branch = tgEl('report-branch').value;
+    if (isModalDirty('telegram-ai-modal')) {
+        out.textContent = 'Lưu thay đổi trước khi xem người nhận.';
+        return;
+    }
+    btn.disabled = true;
+    out.textContent = 'Đang kiểm tra quyền…';
+    try {
+        const { recipients } = await telegramPost('preview-daily-summary', { branch });
+        if (ticket !== tgUi.report) return;
+        if (!recipients.length) {
+            out.textContent = 'Không có tài khoản riêng đủ quyền nhận báo cáo.';
+            return;
+        }
+        tgUi.confirmed = { branch, confirmed: recipients };
+        out.textContent = [
+            'Báo cáo gồm doanh thu, tiền thu, lợi nhuận và chi phí hôm nay.',
+            ...recipients.map(
+                (r) =>
+                    `${r.name} · ${r.username ? '@' + r.username : r.chatId} — ${r.branches.join(', ')}`
+            )
+        ].join('\n');
+        tgEl('daily-summary-btn').hidden = false;
+        tgEl('daily-summary-btn').textContent = `Xác nhận gửi cho ${recipients.length} tài khoản`;
+    } catch (error) {
+        if (ticket === tgUi.report) out.textContent = error.message;
+    } finally {
+        btn.disabled = false;
+    }
+}
+
 async function sendTelegramDailySummary() {
+    if (!tgUi.confirmed || isModalDirty('telegram-ai-modal')) {
+        clearTelegramReport();
+        return;
+    }
+    const payload = tgUi.confirmed;
+    clearTelegramReport();
+    const ticket = tgUi.report;
+    const out = tgEl('report-preview');
+    out.textContent = 'Đang gửi…';
+    tgEl('preview-btn').disabled = true;
+    tgEl('report-branch').disabled = true;
     const btn = document.getElementById('tg-ai-daily-summary-btn');
     if (btn) btn.disabled = true;
     try {
         const res = await KVStore.request('/api/telegram/send-daily-summary', {
             method: 'POST',
-            body: JSON.stringify({})
+            body: JSON.stringify(payload)
         });
-        showToast(`Đã gửi báo cáo hôm nay tới ${res.sent || 0} chat Telegram.`, 'success');
+        if (ticket === tgUi.report)
+            out.textContent =
+                `Đã gửi ${res.sent}/${payload.confirmed.length} báo cáo.` +
+                (res.failed?.length ? ` Chưa gửi: ${res.failed.join(', ')}` : '');
     } catch (error) {
-        showToast(error.message, 'error');
+        if (ticket === tgUi.report) out.textContent = error.message;
     } finally {
+        tgEl('preview-btn').disabled = false;
+        tgEl('report-branch').disabled = false;
         if (btn) btn.disabled = false;
     }
 }

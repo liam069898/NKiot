@@ -305,6 +305,7 @@ function createPairCode(adminUser, targetUserId) {
     const d = db.getDb();
     const code = generatePairCodeValue();
     const expiresAt = new Date(Date.now() + PAIR_CODE_TTL_MS).toISOString();
+    d.prepare('DELETE FROM telegram_pair_codes WHERE userId=? AND consumedAt IS NULL').run(uid);
     d.prepare(
         'INSERT INTO telegram_pair_codes (code, userId, createdBy, expiresAt, consumedAt) VALUES (?, ?, ?, ?, NULL)'
     ).run(code, target.id, adminUser.id, expiresAt);
@@ -351,6 +352,15 @@ function unlinkAccount(adminUser, telegramUserId) {
     const tgId = String(telegramUserId || '').trim();
     if (!tgId) fail('Thiếu mã Telegram cần gỡ liên kết.');
     const d = db.getDb();
+    const previous = d
+        .prepare('SELECT userId FROM telegram_links WHERE telegramUserId=?')
+        .get(tgId);
+    if (previous) {
+        d.prepare('DELETE FROM telegram_pair_codes WHERE userId=? AND consumedAt IS NULL').run(
+            previous.userId
+        );
+        clearChatHistory(tgId);
+    }
     const res = d.prepare('DELETE FROM telegram_links WHERE telegramUserId=?').run(tgId);
     d.prepare(
         "UPDATE telegram_pending_actions SET status='cancelled', resolvedAt=? WHERE telegramUserId=? AND status='pending'"
@@ -359,6 +369,8 @@ function unlinkAccount(adminUser, telegramUserId) {
 }
 
 function redeemPairCode({ code, telegramUserId, chatId, telegramUsername = '' }) {
+    if (String(chatId) !== String(telegramUserId))
+        fail('Hãy gửi /link trong chat riêng với bot.', 403);
     if (isTenantSuspended()) fail('Cửa hàng đang bị tạm ngưng hoạt động.', 403);
     const cleanCode = String(code || '')
         .trim()
@@ -382,6 +394,7 @@ function redeemPairCode({ code, telegramUserId, chatId, telegramUsername = '' })
         );
         if (!target) fail('Tài khoản nhân viên không còn hoạt động.', 403);
 
+        clearChatHistory(telegramUserId);
         d.prepare('UPDATE telegram_pair_codes SET consumedAt=? WHERE code=?').run(now, cleanCode);
         d.prepare(
             `INSERT INTO telegram_links (telegramUserId, chatId, telegramUsername, userId, alertsEnabled, linkedAt, lastActiveAt)
@@ -467,7 +480,7 @@ function analysisHistoryKey(chatId, user, snapshot, cfg) {
         cfg.analysisScopes
     ];
     const digest = crypto.createHash('sha256').update(JSON.stringify(scope)).digest('hex');
-    return `${chatId}:analysis:${digest}`;
+    return `${chatId}:analysis:${digest}:${Number(cfg.allowSupplierSales !== false)}:${Number(cfg.allowReadTools !== false)}`;
 }
 
 // ===== Helpers tính toán & kiểm tra chi nhánh =====
@@ -1572,6 +1585,7 @@ function buildToolDefinitions(user, cfg) {
         }
     ];
 
+    if (cfg.allowReadTools === false) tools.length = 0;
     if (cfg.allowWriteActions) {
         if (can(user, 'cashbook')) {
             tools.push(
@@ -1745,6 +1759,9 @@ function buildToolDefinitions(user, cfg) {
 }
 
 function executeToolCall(name, args, ctx) {
+    if (ctx.config.allowReadTools === false && !/^(analyze_|propose_)/.test(name)) {
+        return { error: 'Tra cứu Cấp 1 đang tắt.' };
+    }
     if (typeof name === 'string' && name.startsWith('analyze_')) {
         // The model can invoke a tool that was not advertised. Recheck the live policy after the API round trip.
         const cfg = tgConfig.getResolvedConfig();
@@ -1807,6 +1824,13 @@ function buildSystemPrompt(user, snapshot, cfg) {
         `Thời gian hiện tại (Việt Nam): ${today}.`,
         `Người đang chat: ${user.name} (Vai trò: ${user.roleName || user.role}; Chi nhánh được phép: ${branches.join(', ')}).`,
         'Quy tắc bắt buộc:',
+        ...(analysis
+            .definitions(user, cfg)
+            .some((t) => t.function.name === 'analyze_supplier_sales')
+            ? [
+                  'Khi hỏi đơn hàng bán ra có sản phẩm nhập từ nhà cung cấp, luôn gọi analyze_supplier_sales với tên hoặc mã NCC. Không cần hỏi ngày hay IMEI nếu người dùng không nêu. Tách đơn khớp serial khỏi đơn chỉ có thể liên quan theo mã hàng (sku_only); không khẳng định nguồn hoặc quy doanh thu cho các dòng sku_only. Nêu mã hóa đơn, ngày, sản phẩm và phiếu nhập đối chiếu.'
+              ]
+            : []),
         ...(analysis.definitions(user, cfg).length
             ? [
                   'Cấp 3: dùng analyze_* cho phân tích chuyên sâu. So sánh bằng cách gọi cùng công cụ cho từng kỳ với ngày YYYY-MM-DD. Tách chi nhánh nếu cần. Nêu kỳ, phạm vi, số dòng còn lại nếu bị giới hạn; tổng tính trên tất cả dòng, không chỉ trang hiện tại.',
@@ -1824,8 +1848,10 @@ function buildSystemPrompt(user, snapshot, cfg) {
 }
 
 // ===== Xử lý các lệnh nhanh (/start, /help, /link, /me, /clear, /today) =====
-function formatTodaySummaryText(user) {
-    const summary = toolSalesAndPnlSummary(user, { dateFilter: 'today' });
+function formatTodaySummaryText(
+    user,
+    summary = toolSalesAndPnlSummary(user, { dateFilter: 'today' })
+) {
     if (summary.error) return `⚠️ ${summary.error}`;
     const lines = [
         `📊 Báo cáo hôm nay (${summary.branches.join(', ')})`,
@@ -1911,7 +1937,7 @@ async function handleTextMessage(message) {
     if (/^\/(start|help)(?:@\S+)?$/i.test(text)) {
         const statusLine = resolved.user
             ? `✅ Đã liên kết: ${resolved.user.name} (${resolved.user.roleName || resolved.user.role})`
-            : '🔗 Chưa liên kết tài khoản. Nhờ quản trị viên vào NKiot → Cài đặt → Trợ lý AI & Telegram để tạo mã, sau đó gửi:\n/link MÃ_8_KÝ_TỰ';
+            : '🔗 Nhờ quản trị viên vào Cài đặt → Trợ lý AI & Telegram → Liên kết Telegram → Tạo mã liên kết. Gửi lệnh trong chat riêng với bot:\n/link MÃ_8_KÝ_TỰ';
         await sendMessage(
             chatId,
             [
@@ -1922,7 +1948,9 @@ async function handleTextMessage(message) {
                     : []),
                 '',
                 'Các lệnh nhanh:',
-                '• /today — Báo cáo nhanh doanh thu & lãi lỗ hôm nay',
+                ...(cfg.allowReadTools
+                    ? ['• /today — Báo cáo nhanh hôm nay trong chat riêng']
+                    : []),
                 '• /me — Xem tài khoản & chi nhánh đang liên kết',
                 '• /clear — Xóa ngữ cảnh hội thoại hiện tại',
                 '• /link <MÃ> — Liên kết tài khoản nhân viên NKiot',
@@ -1936,7 +1964,7 @@ async function handleTextMessage(message) {
     if (!resolved.user) {
         await sendMessage(
             chatId,
-            '🔒 Tài khoản Telegram của bạn chưa được liên kết với NKiot.\nHãy nhờ quản trị viên vào Cài đặt → Trợ lý AI & Telegram → Tạo mã liên kết, rồi gửi lệnh:\n/link MÃ_CỦA_BẠN'
+            '🔒 Tài khoản Telegram của bạn chưa được liên kết với NKiot.\nNhờ quản trị viên vào Cài đặt → Trợ lý AI & Telegram → Liên kết Telegram → Tạo mã liên kết. Gửi lệnh trong chat riêng với bot:\n/link MÃ_CỦA_BẠN'
         );
         return { handled: true, reason: 'unlinked' };
     }
@@ -1959,6 +1987,13 @@ async function handleTextMessage(message) {
     }
 
     if (/^\/today(?:@\S+)?$/i.test(text)) {
+        if (!privateChat || !cfg.allowReadTools) {
+            await sendMessage(
+                chatId,
+                privateChat ? 'Tra cứu Cấp 1 đang tắt.' : 'Hãy dùng /today trong chat riêng.'
+            );
+            return { handled: true, reason: 'not_allowed' };
+        }
         await sendMessage(chatId, formatTodaySummaryText(user));
         return { handled: true, command: 'today' };
     }
@@ -2267,39 +2302,218 @@ async function notifyAlert({ title = '', body = '', branch = '' } = {}) {
     }
 }
 
-async function sendDailySummary(adminUser, { branch = '' } = {}) {
+function previewDailySummary(adminUser, { branch = '' } = {}) {
     requireAdmin(adminUser);
     const cfg = tgConfig.getResolvedConfig();
-    if (!cfg.enabled || !cfg.botToken) {
-        fail('Vui lòng bật Trợ lý Telegram và cấu hình Bot Token trước.', 422);
+    if (!cfg.enabled || !cfg.botToken || !cfg.alertsEnabled || isTenantSuspended()) {
+        fail('Cần cửa hàng hoạt động, bot đã bật và cho phép gửi cảnh báo.', 422);
     }
-    const recipients = resolveAlertRecipients(branch);
-    if (!recipients.length) {
-        fail('Chưa có tài khoản Telegram hoặc nhóm cảnh báo nào được liên kết.', 422);
+    const snapshot = db.readSnapshot();
+    const valid = new Set(snapshot.branches.map((b) => b.name));
+    if (branch !== '' && !valid.has(branch)) fail('Chi nhánh không hợp lệ.');
+    const users = new Map(snapshot.users.map((u) => [u.id, u]));
+    const recipients = [];
+    // Alert groups and shipping/cashbook-only accounts must never inherit admin P&L.
+    for (const link of listLinks(adminUser)) {
+        const user = users.get(link.userId);
+        if (
+            !link.alertsEnabled ||
+            !can(user, 'reports') ||
+            !/^\d+$/.test(link.chatId) ||
+            String(link.chatId) !== String(link.telegramUserId)
+        )
+            continue;
+        const branches = allowedBranches(user, snapshot).filter(
+            (b) => valid.has(b) && (!branch || b === branch)
+        );
+        if (branches.length)
+            recipients.push({
+                chatId: link.chatId,
+                userId: user.id,
+                name: user.name,
+                username: link.telegramUsername,
+                linkedAt: link.linkedAt,
+                branches
+            });
     }
-    const summary = toolSalesAndPnlSummary(adminUser, { dateFilter: 'today', branch });
-    if (summary.error) fail(summary.error, 400);
-    const lines = [
-        `📊 BÁO CÁO NGÀY (${summary.branches.join(', ')})`,
-        `• Số đơn hàng: ${summary.invoiceCount}${summary.returnCount ? ` | Trả hàng: ${summary.returnCount}` : ''}`,
-        `• Doanh thu thuần: ${formatVnd(summary.netRevenue)}`,
-        `• Tiền đã thu: ${formatVnd(summary.totalPaid)}`
-    ];
-    if (summary.grossProfit !== undefined) {
-        lines.push(`• Lợi nhuận gộp: ${formatVnd(summary.grossProfit)}`);
-        lines.push(`• Chi phí hoạt động: ${formatVnd(summary.operatingExpenses)}`);
-        lines.push(`• Lợi nhuận trước thuế (tạm tính): ${formatVnd(summary.preTaxProfit)}`);
+    return recipients;
+}
+
+async function sendDailySummary(adminUser, input = {}) {
+    const recipients = previewDailySummary(adminUser, input);
+    if (!recipients.length) fail('Không có tài khoản riêng đủ quyền Báo cáo.', 422);
+    if (JSON.stringify(input.confirmed) !== JSON.stringify(recipients)) {
+        fail('Hãy xem lại và xác nhận danh sách người nhận hiện tại.', 409);
     }
-    const text = lines.join('\n');
     let sent = 0;
-    for (const chatId of recipients) {
-        await sendMessage(chatId, text);
-        sent++;
+    const failed = [];
+    for (const recipient of recipients) {
+        // Revalidate after every network await. Never send to a newly linked recipient.
+        const current = previewDailySummary(adminUser, input).find(
+            (r) => r.chatId === recipient.chatId
+        );
+        if (JSON.stringify(current) === JSON.stringify(recipient)) {
+            const user = db.readSnapshot().users.find((u) => u.id === recipient.userId);
+            const summary = toolSalesAndPnlSummary(user, {
+                dateFilter: 'today',
+                branch: input.branch
+            });
+            if (!summary.error && summary.branches.every((b) => recipient.branches.includes(b))) {
+                try {
+                    await sendMessage(recipient.chatId, formatTodaySummaryText(user, summary));
+                    sent++;
+                    continue;
+                } catch {
+                    /* Report partial delivery without resending successful messages. */
+                }
+            }
+        }
+        failed.push(recipient.name);
     }
-    return { sent, text };
+    return { sent, failed };
+}
+
+function accountAccess(user, snapshot, cfg) {
+    return {
+        branches: allowedBranches(user, snapshot),
+        tools: buildToolDefinitions(user, cfg)
+            .map((t) => t.function.name)
+            .filter((name) => name.startsWith('analyze_') || name.startsWith('propose_')),
+        reports: can(user, 'reports')
+    };
+}
+
+function pairStatus(admin, { code, userId }) {
+    requireAdmin(admin);
+    const row = db
+        .getDb()
+        .prepare(
+            'SELECT consumedAt, expiresAt FROM telegram_pair_codes WHERE code=? AND userId=? AND createdBy=?'
+        )
+        .get(String(code), String(userId), admin.id);
+    if (row?.consumedAt) return { state: 'used', links: listLinks(admin) };
+    return { state: row && Date.parse(row.expiresAt) > Date.now() ? 'pending' : 'expired' };
+}
+
+function analysisLog(admin) {
+    requireAdmin(admin);
+    const names = new Map(db.readSnapshot().users.map((u) => [u.id, u.name]));
+    const value = db
+        .getDb()
+        .prepare("SELECT value FROM app_meta WHERE key='tg_analysis_audit'")
+        .get()?.value;
+    return JSON.parse(value || '[]')
+        .slice(0, 200)
+        .map(({ at, userId, scope, ok, count }) => ({
+            at,
+            name: names.get(userId) || 'Tài khoản đã xóa',
+            scope,
+            ok,
+            count
+        }));
+}
+
+async function checkConnection(admin, kind) {
+    requireAdmin(admin);
+    const cfg = tgConfig.getResolvedConfig();
+    if (kind === 'bot') {
+        const bot = await tgCall('getMe');
+        if (!bot?.username) fail('Telegram không trả về tên bot.', 502);
+        if (tgConfig.getResolvedConfig().botToken === cfg.botToken)
+            tgConfig.saveBotUsername(bot.username);
+        return `Telegram xác nhận @${bot.username}`;
+    }
+    if (kind === 'webhook') {
+        const info = await tgCall('getWebhookInfo');
+        if (!info?.url) fail('Chưa đăng ký webhook.', 422);
+        if (!cfg.publicBaseUrl || info.url !== `${cfg.publicBaseUrl}/api/telegram/webhook`)
+            fail('URL đăng ký khác URL đã lưu.', 422);
+        return (
+            `Đúng URL · ${Number(info.pending_update_count) || 0} tin chờ` +
+            (info.last_error_date
+                ? ` · Lỗi gần nhất: ${new Date(info.last_error_date * 1000).toLocaleString('vi-VN')}`
+                : '')
+        );
+    }
+    if (kind === 'ai') {
+        const result = await testLlmConnection(admin);
+        if (!result.reply) fail('Model chưa trả lời.', 502);
+        return `${result.model} đã phản hồi`;
+    }
+    fail('Loại kiểm tra không hợp lệ.');
+}
+
+// The admin sandbox has no Telegram identity, chat history or write dispatcher.
+async function previewQuestion(admin, question) {
+    requireAdmin(admin);
+    if (isTenantSuspended()) fail('Cửa hàng đang tạm ngưng hoạt động.', 403);
+    const text = typeof question === 'string' ? question.trim() : '';
+    if (!text || text.length > 1000) fail('Nhập câu hỏi từ 1 đến 1.000 ký tự.');
+    const config = { ...tgConfig.getResolvedConfig(), allowWriteActions: false };
+    const snapshot = db.readSnapshot();
+    const user = snapshot.users.find((u) => u.id === admin.id);
+    requireAdmin(user);
+    const tools = analysis.definitions(user, config);
+    if (!tools.length) fail('Bật Cấp 3 và lưu ít nhất một nhóm phân tích để thử.', 422);
+    const allowed = new Set(tools.map((t) => t.function.name));
+    const messages = [
+        {
+            role: 'system',
+            content:
+                buildSystemPrompt(user, snapshot, config) +
+                '\nĐây là thử nghiệm chỉ đọc. Chỉ dùng công cụ phân tích được cấp. Không có công cụ ghi.'
+        },
+        { role: 'user', content: text }
+    ];
+    const used = new Set();
+    for (let round = 0; round < 5; round++) {
+        const msg = await callLlm(messages, tools, config);
+        const current = db.readSnapshot().users.find((u) => u.id === admin.id);
+        if (!current || isTenantSuspended()) fail('Phiên thử đã hết hiệu lực.', 403);
+        requireAdmin(current);
+        const live = tgConfig.getResolvedConfig();
+        if (!msg.tool_calls?.length)
+            return { reply: String(msg.content || '').slice(0, 8000), used: [...used] };
+        if (!Array.isArray(msg.tool_calls) || msg.tool_calls.length > 5) fail('Yêu cầu quá lớn.');
+        messages.push({
+            role: 'assistant',
+            content: msg.content || '',
+            tool_calls: msg.tool_calls
+        });
+        for (const call of msg.tool_calls) {
+            const name = call.function?.name;
+            if (!allowed.has(name)) fail('Chế độ thử chỉ cho phép phân tích đã bật.', 403);
+            let args;
+            try {
+                args = JSON.parse(call.function.arguments);
+            } catch {
+                fail('Model gửi tham số không hợp lệ.');
+            }
+            const result = analysis.execute(
+                name.slice(8),
+                args,
+                { user: current, config: live, sandbox: true },
+                resolveTargetBranches
+            );
+            used.add(name.slice(8));
+            messages.push({
+                role: 'tool',
+                tool_call_id: call.id,
+                name,
+                content: JSON.stringify(result)
+            });
+        }
+    }
+    fail('Chưa tổng hợp được kết quả. Hãy thu hẹp câu hỏi.', 422);
 }
 
 module.exports = {
+    previewDailySummary,
+    accountAccess,
+    pairStatus,
+    analysisLog,
+    checkConnection,
+    previewQuestion,
     verifyWebhookSecret,
     registerWebhook,
     testLlmConnection,

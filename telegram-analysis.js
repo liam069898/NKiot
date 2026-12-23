@@ -12,6 +12,20 @@ const period = { from: date, to: date };
 const choices = (...values) => ({ type: 'string', enum: values });
 const days = { type: 'integer', minimum: 1, maximum: 365 };
 const reports = {
+    supplier_sales: {
+        scope: 'sales',
+        permissions: ['suppliers', 'imports', 'invoices'],
+        description:
+            'Truy vấn chéo nhà cung cấp → phiếu nhập → sản phẩm → hóa đơn bán. Tìm đơn bán có hàng nhập từ NCC theo tên hoặc mã. Không cần biết IMEI. Bỏ cả from và to để tìm toàn bộ lịch sử; nếu có, kỳ lọc theo ngày bán, không phải ngày nhập.',
+        properties: {
+            supplier: { type: 'string', description: 'Tên hoặc mã nhà cung cấp, ví dụ ABC.' },
+            ...period,
+            product: { type: 'string', description: 'Tên hoặc mã sản phẩm nếu cần lọc thêm.' },
+            invoice: { type: 'string', description: 'Mã hóa đơn bán cụ thể nếu cần đối chiếu.' }
+        },
+        required: ['supplier'],
+        run: supplierSales
+    },
     sales: {
         description:
             'Doanh thu thuần, hàng trả, lãi gộp theo ngày, tháng, chi nhánh, sản phẩm hoặc hóa đơn. Gọi riêng từng kỳ để so sánh. Lọc theo mã hoặc tên sản phẩm khi nhóm product.',
@@ -74,10 +88,15 @@ const common = {
 };
 
 function allowed(user, cfg, key) {
-    if (!Object.hasOwn(reports, key) || !cfg.analysisEnabled || !cfg.analysisScopes?.includes(key))
-        return false;
-    const { permission } = reports[key];
-    return can(user, 'reports') && (!permission || can(user, permission));
+    if (!Object.hasOwn(reports, key) || !cfg.analysisEnabled) return false;
+    if (key === 'supplier_sales' && cfg.allowSupplierSales === false) return false;
+    const { scope = key, permission, permissions = [] } = reports[key];
+    return (
+        cfg.analysisScopes?.includes(scope) &&
+        can(user, 'reports') &&
+        (!permission || can(user, permission)) &&
+        permissions.every((p) => can(user, p))
+    );
 }
 
 function definitions(user, cfg) {
@@ -91,11 +110,13 @@ function definitions(user, cfg) {
                 parameters: {
                     type: 'object',
                     properties: { ...common, ...report.properties },
-                    required: report.properties.from
-                        ? ['from', 'to']
-                        : key === 'imei'
-                          ? ['serial']
-                          : [],
+                    required:
+                        report.required ??
+                        (report.properties.from
+                            ? ['from', 'to']
+                            : key === 'imei'
+                              ? ['serial']
+                              : []),
                     additionalProperties: false
                 }
             }
@@ -133,8 +154,10 @@ function validArgs(report, args) {
         } else if (typeof v !== 'string' || v.length > 160 || (spec.enum && !spec.enum.includes(v)))
             return false;
     }
+    if (fields.supplier && !foldText(args.supplier)) return false;
     if (
         fields.from &&
+        (!fields.supplier || args.from !== undefined || args.to !== undefined) &&
         (!validDate(args.from) ||
             !validDate(args.to) ||
             args.to < args.from ||
@@ -154,6 +177,178 @@ const label = (s) => String(s || '').slice(0, 120);
 const productKey = (branch, code) => JSON.stringify([branch, code]);
 const n = (x) => Number(x) || 0;
 const matches = (item, query) => !query || foldText(`${item.code} ${item.name}`).includes(query);
+
+// Compare the business time (including backdated receipts), not insertion order.
+const vnClock = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+});
+function documentMinute(doc) {
+    const day = dayOf(doc);
+    if (!day) return '';
+    const raw = String(doc.time || doc.createdAt);
+    const local = /^\d{1,2}\/\d{1,2}\/\d{4}(?:\s+(\d{1,2}:\d{2}))?/.exec(raw);
+    const clock = local ? (local[1] || '00:00').padStart(5, '0') : vnClock.format(new Date(raw));
+    return `${day} ${clock}`;
+}
+
+function serialsOf(item) {
+    const values = [item.imei, ...(Array.isArray(item.imeis) ? item.imeis : [])];
+    return [
+        ...new Set(
+            values
+                .map((v) =>
+                    String(v ?? '')
+                        .trim()
+                        .toUpperCase()
+                )
+                .filter(Boolean)
+        )
+    ];
+}
+
+// Only offer suppliers present on visible, non-cancelled receipts. Stable IDs take
+// precedence over historical display names and codes, which may have changed.
+function receiptSources(view, query) {
+    const byId = new Map(view.suppliers.map((s) => [s.id, s]));
+    const byCode = new Map(view.suppliers.map((s) => [s.code, s]));
+    const candidates = new Map();
+    const receipts = [];
+    for (const doc of view.imports) {
+        if (doc.status === 'cancelled') continue;
+        const time = documentMinute(doc);
+        if (!time) continue;
+        const supplier = doc.supplierId ? byId.get(doc.supplierId) : byCode.get(doc.nccCode);
+        const code = supplier?.code || doc.nccCode;
+        const name = supplier?.name || doc.nccName;
+        const id = supplier?.id || doc.supplierId;
+        const key = id ? `id:${id}` : code ? `code:${code}` : `name:${foldText(name)}`;
+        receipts.push({ doc, time, key });
+        const codes = [code, doc.nccCode].map(foldText);
+        const names = [name, doc.nccName].map(foldText);
+        const rank = codes.includes(query)
+            ? 3
+            : names.includes(query)
+              ? 2
+              : [...names, ...codes].some((v) => v.includes(query))
+                ? 1
+                : 0;
+        if (rank > (candidates.get(key)?.rank || 0)) {
+            candidates.set(key, { rank, supplier: { code: label(code), name: label(name) } });
+        }
+    }
+    const best = [...candidates.values()].reduce((max, c) => Math.max(max, c.rank), 0);
+    const selected = [...candidates].filter(([, c]) => c.rank === best);
+    return { receipts, selected };
+}
+
+function supplierSales(view, args) {
+    const { receipts, selected } = receiptSources(view, foldText(args.supplier));
+    if (!selected.length)
+        return {
+            ...page([], args),
+            note: 'Không có phiếu nhập hợp lệ khớp NCC trong phạm vi được phép.'
+        };
+    if (selected.length > 1)
+        return {
+            error: 'Có nhiều nhà cung cấp phù hợp. Hỏi lại mã NCC trước khi tra cứu.',
+            candidates: selected.slice(0, 10).map(([, c]) => c.supplier)
+        };
+    const [[target, { supplier }]] = selected;
+    const product = foldText(args.product);
+    const invoice = foldText(args.invoice);
+    // Merge chronologically so later imports cannot explain earlier sales. Keep
+    // competing suppliers in the index to handle re-imported serials correctly.
+    const events = receipts.map((r) => ({ ...r, type: 'in' }));
+    for (const doc of view.import_returns) {
+        const time = documentMinute(doc);
+        if (time && doc.status !== 'cancelled') events.push({ doc, time, type: 'out' });
+    }
+    for (const doc of view.invoices) {
+        if (doc.status === 'cancelled' || (invoice && foldText(doc.code) !== invoice)) continue;
+        const time = documentMinute(doc);
+        const day = time.slice(0, 10);
+        if (!time || (args.from && (day < args.from || day > args.to))) continue;
+        events.push({ doc, time, type: 'sale' });
+    }
+    events.sort((a, b) => a.time.localeCompare(b.time));
+    const bySerial = new Map();
+    const bySku = new Map();
+    const rows = [];
+    let confirmedInvoices = 0;
+    for (const { doc, time, type, key } of events) {
+        const branch = branchOf(doc);
+        const lines = [];
+        let confirmed = false;
+        for (const item of doc.items || []) {
+            if (!item.code) continue;
+            const serials = serialsOf(item);
+            const sku = productKey(branch, item.code);
+            if (type !== 'sale') {
+                for (const serial of serials) {
+                    const serialKey = JSON.stringify([item.code, serial]);
+                    const prev = bySerial.get(serialKey);
+                    const conflict = prev?.time === time && prev.key !== key;
+                    bySerial.set(serialKey, {
+                        time,
+                        key: conflict ? null : key,
+                        receipt: doc.code
+                    });
+                }
+                if (type === 'in' && !serials.length && !item.hasImei) {
+                    const sources = bySku.get(sku) || new Map();
+                    sources.set(key, doc.code);
+                    bySku.set(sku, sources);
+                }
+                continue;
+            }
+            if (!matches(item, product)) continue;
+            const info = { code: label(item.code), name: label(item.name) };
+            if (serials.length) {
+                const hits = serials
+                    .map((s) => bySerial.get(JSON.stringify([item.code, s])))
+                    .filter((source) => source?.key === target);
+                if (!hits.length) continue;
+                confirmed = true;
+                lines.push({
+                    ...info,
+                    match: 'serial',
+                    matchedUnits: hits.length,
+                    receipts: [...new Set(hits.map((h) => label(h.receipt)))].slice(0, 5)
+                });
+            } else if (!item.hasImei && bySku.get(sku)?.has(target)) {
+                const sources = bySku.get(sku);
+                lines.push({
+                    ...info,
+                    match: 'sku_only',
+                    soldUnits: n(item.qty),
+                    multipleSuppliers: sources.size > 1,
+                    exampleReceipt: label(sources.get(target))
+                });
+            }
+        }
+        if (!lines.length) continue;
+        if (confirmed) confirmedInvoices++;
+        rows.push({
+            invoice: label(doc.code),
+            time,
+            branch,
+            confirmed,
+            hasReturns: Boolean(doc.hasReturned || doc.returnedTotal),
+            matchingLines: lines.length,
+            items: lines.slice(0, 10)
+        });
+    }
+    return {
+        supplier,
+        confirmedInvoices,
+        possibleOnlyInvoices: rows.length - confirmedInvoices,
+        note: 'Đơn bán chưa hủy, gồm cả đơn đã trả hàng. serial: khớp máy. sku_only: chỉ trùng mã hàng cùng chi nhánh, không xác định được lô hoặc số lượng thực nhập từ NCC. Tối đa 10 dòng khớp mỗi đơn.',
+        ...page(rows.reverse(), args)
+    };
+}
 
 // Version 2 cancellations have a reversing return; legacy cancellations do not.
 function* bookings(view, args) {
@@ -412,7 +607,9 @@ function execute(key, args, ctx, resolveBranches) {
     const { user, config } = ctx;
     if (!Object.hasOwn(reports, key)) return { error: 'Không hỗ trợ phân tích này.' };
     const finish = (result) => audit(user, key, result);
-    if (!allowed(user, config, key) || String(ctx.telegramUserId) !== String(ctx.chatId))
+    const sandbox = ctx.sandbox === true && user.role === 'admin' && can(user, 'settings');
+    const privateChat = ctx.telegramUserId && String(ctx.telegramUserId) === String(ctx.chatId);
+    if (!allowed(user, config, key) || (!sandbox && !privateChat))
         return finish({ error: 'Không có quyền phân tích Cấp 3.' });
     const report = reports[key];
     if (!validArgs(report, args))

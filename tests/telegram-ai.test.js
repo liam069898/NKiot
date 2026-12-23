@@ -1013,6 +1013,91 @@ test('proactive alerts fire on VTP 505, COD dispute, and new SePay webhook trans
     assert.equal(alerts.length, beforeBankAlerts + 1);
 });
 
+test('Level 3 traces supplier receipts to sold serials and separates SKU candidates', () => {
+    const analysis = require('../telegram-analysis');
+    const data = db.getAllData();
+    const branch = 'Chi nhánh A';
+    const config = { analysisEnabled: true, analysisScopes: ['sales'] };
+    const ctx = {
+        config,
+        chatId: 705,
+        telegramUserId: 705,
+        user: data.users.find((u) => u.role === 'admin')
+    };
+    const trace = (args = {}) =>
+        analysis.execute('supplier_sales', { supplier: 'abc', ...args }, ctx, () => ({
+            branches: [branch]
+        }));
+    const phone = (serial) => ({ code: 'IP15PM', qty: 1, imeis: [serial] });
+    const accessory = { code: 'CASE01', qty: 1 };
+    const receipt = (code, time, supplierId, items) => ({
+        id: code,
+        code,
+        time,
+        branch,
+        supplierId,
+        items,
+        status: 'imported'
+    });
+    data.suppliers.push({ id: 'S-2', code: 'NCC02', name: 'Công ty ABC', phone: '0909999999' });
+    data.imports = [
+        receipt('PN1', '31/01/2026 09:00', 'S-2', [phone('A1'), phone('A2'), accessory]),
+        receipt('PN2', '01/02/2026 08:30', 'S-1', [phone('B1'), phone('A2'), accessory]),
+        { ...receipt('PN3', '01/02/2026 08:40', 'S-2', [phone('B1')]), status: 'cancelled' },
+        { ...receipt('PN4', '01/02/2026 08:50', 'S-2', [phone('B1')]), branch: 'Chi nhánh B' }
+    ];
+    const sale = (code, items) => ({
+        ...data.invoices[0],
+        id: code,
+        code,
+        branch,
+        time: '01/02/2026 09:00',
+        items
+    });
+    data.invoices = [
+        sale('HD1', [{ code: 'IP15PM', qty: 2, imeis: ['a1', 'B1'] }, accessory]),
+        sale('HD2', [accessory]),
+        sale('HD3', [phone('B1')]),
+        sale('HD4', [phone('A2')]),
+        { ...sale('HD5', [phone('A1')]), status: 'cancelled' },
+        { ...sale('HD6', [accessory]), time: '31/01/2026 08:59' }
+    ];
+    db.saveAllData(data);
+    const result = trace({ from: '2026-02-01', to: '2026-02-01' });
+    assert.equal(result.totalRows, 2);
+    assert.equal(result.confirmedInvoices, 1);
+    assert.equal(result.possibleOnlyInvoices, 1);
+    const exact = result.rows.find((r) => r.invoice === 'HD1');
+    assert.equal(exact.items[0].matchedUnits, 1);
+    assert.deepEqual(exact.items[0].receipts, ['PN1']);
+    assert.equal(exact.items[1].multipleSuppliers, true);
+    assert.equal(exact.items[1].match, 'sku_only');
+    assert.doesNotMatch(JSON.stringify(result), /0909999999|0912345678|PN4|Hùng/);
+    assert.equal(trace({ supplier: 'NCC02', product: 'IP15PM' }).totalRows, 1);
+    assert.equal(trace({ limit: 1 }).totalRows, 2);
+    assert.equal(trace({ limit: 1 }).rows.length, 1);
+    assert.equal(trace({ supplier: 'NCC-khong-co' }).totalRows, 0);
+    assert.ok(trace({ from: '2026-01-01' }).error);
+    assert.ok(trace({ supplier: ' ' }).error);
+    const advertised = () =>
+        analysis
+            .definitions(ctx.user, config)
+            .some((t) => t.function.name === 'analyze_supplier_sales');
+    assert.ok(advertised());
+    ctx.user = {
+        ...ctx.user,
+        role: 'staff',
+        permissions: { reports: true, invoices: true, imports: true }
+    };
+    assert.ok(!advertised());
+    assert.ok(trace().error);
+    ctx.user.permissions.suppliers = true;
+    assert.ok(advertised());
+    config.analysisScopes = ['inventory'];
+    assert.ok(!advertised());
+    assert.ok(trace().error);
+});
+
 test('Level 3 is opt-in, restricted to private chats and independent from write access', async () => {
     const secret = 'analysis_test_secret';
     const initial = tgConfig.saveConfig({
@@ -1112,6 +1197,124 @@ test('Level 3 is opt-in, restricted to private chats and independent from write 
     assert.ok(!audit.value.includes(args.serial));
 });
 
+test('Daily reports require preview, respect branch permissions and never include groups', async () => {
+    tgConfig.saveConfig({
+        enabled: true,
+        botToken: '111:TOKEN',
+        alertsEnabled: true,
+        alertChatId: '-900'
+    });
+    const data = db.getAllData();
+    const admin = data.users.find((u) => u.id === 'U-ADMIN');
+    const staff = data.users.find((u) => u.id === 'U-STAFF-A');
+    staff.permissions.shipping = true;
+    db.saveAllData(data);
+    for (const [id, target] of [
+        ['801', admin],
+        ['802', staff]
+    ]) {
+        const pair = tgService.createPairCode(admin, target.id);
+        tgService.redeemPairCode({ code: pair.code, telegramUserId: id, chatId: id });
+    }
+    const calls = mockFetchRecorder(() => ({ json: { ok: true, result: { message_id: 123 } } }));
+    const before = tgService.previewDailySummary(admin);
+    assert.deepEqual(
+        before.map((r) => r.chatId),
+        ['801']
+    );
+    await assert.rejects(tgService.sendDailySummary(admin, {}), /xác nhận/);
+    staff.permissions.reports = true;
+    db.saveAllData(data);
+    await assert.rejects(tgService.sendDailySummary(admin, { confirmed: before }), /xác nhận/);
+    assert.equal(calls.length, 0);
+    const confirmed = tgService.previewDailySummary(admin);
+    assert.equal(confirmed.length, 2);
+    const outcome = await tgService.sendDailySummary(admin, { confirmed });
+    assert.equal(outcome.sent, 2);
+    const employeeText = calls.find((c) => String(c.body.chat_id) === '802').body.text;
+    assert.match(employeeText, /Chi nhánh A/);
+    assert.doesNotMatch(employeeText, /Chi nhánh B/);
+    assert.ok(!calls.some((c) => String(c.body.chat_id) === '-900'));
+    const branch = 'Chi nhánh B';
+    const onlyB = tgService.previewDailySummary(admin, { branch });
+    assert.deepEqual(
+        onlyB.map((r) => r.chatId),
+        ['801']
+    );
+    await tgService.sendDailySummary(admin, { branch, confirmed: onlyB });
+    assert.doesNotMatch(calls.at(-1).body.text, /Chi nhánh A/);
+});
+
+test('New pair code supersedes old one and only a private chat can redeem it', () => {
+    const admin = db.readSnapshot().users.find((u) => u.role === 'admin');
+    const first = tgService.createPairCode(admin, 'U-STAFF-A');
+    const second = tgService.createPairCode(admin, 'U-STAFF-A');
+    assert.equal(tgService.pairStatus(admin, first).state, 'expired');
+    assert.throws(
+        () => tgService.redeemPairCode({ code: second.code, chatId: '-1', telegramUserId: '4' }),
+        /chat riêng/
+    );
+    assert.equal(tgService.pairStatus(admin, second).state, 'pending');
+    tgService.redeemPairCode({ code: second.code, chatId: '4', telegramUserId: '4' });
+    assert.equal(tgService.pairStatus(admin, second).state, 'used');
+});
+
+test('Read-only admin preview has no Telegram delivery or write dispatcher and logs only metadata', async () => {
+    tgConfig.saveConfig({
+        analysisEnabled: true,
+        analysisScopes: ['sales'],
+        allowWriteActions: true,
+        allowSupplierSales: false
+    });
+    const admin = db.readSnapshot().users.find((u) => u.role === 'admin');
+    const staff = db.readSnapshot().users.find((u) => u.role === 'staff');
+    await assert.rejects(tgService.previewQuestion(staff, 'Bán gì?'));
+    const login = await loginAs('staffa', 'StaffPass123!');
+    assert.equal(
+        (await reqRes('GET', '/api/telegram/analysis-log', undefined, login.cookie)).status,
+        403
+    );
+    let name = 'analyze_sales';
+    const calls = mockFetchRecorder((url, body) => {
+        const message =
+            body.messages.at(-1).role === 'tool'
+                ? { role: 'assistant', content: 'Đã đối chiếu.' }
+                : {
+                      role: 'assistant',
+                      tool_calls: [
+                          {
+                              type: 'function',
+                              id: '1',
+                              function: {
+                                  name,
+                                  arguments: JSON.stringify({
+                                      from: '2026-01-01',
+                                      to: '2026-01-31'
+                                  })
+                              }
+                          }
+                      ]
+                  };
+        return { json: { choices: [{ message }] } };
+    });
+    const result = await tgService.previewQuestion(admin, 'Câu hỏi riêng tư');
+    assert.deepEqual(result.used, ['sales']);
+    assert.equal(result.reply, 'Đã đối chiếu.');
+    assert.deepEqual(
+        calls[0].body.tools.map((t) => t.function.name),
+        ['analyze_sales']
+    );
+    assert.equal(tgService.analysisLog(admin)[0].scope, 'sales');
+    assert.doesNotMatch(JSON.stringify(tgService.analysisLog(admin)), /riêng tư/);
+    name = 'propose_cashbook_voucher';
+    await assert.rejects(tgService.previewQuestion(admin, 'Chi tiền'), /chỉ cho phép/);
+    assert.ok(calls.every((c) => c.url.endsWith('/chat/completions')));
+    assert.equal(
+        db.getDb().prepare('SELECT COUNT(*) AS n FROM telegram_pending_actions').get().n,
+        0
+    );
+});
+
 test('UI modal openTelegramAiModal, presets, save, and pair code rendering work in JSDOM', async () => {
     const dom = new JSDOM(html, { url: 'https://shop.nkiot.vn/', runScripts: 'outside-only' });
     const w = dom.window;
@@ -1183,6 +1386,15 @@ test('UI modal openTelegramAiModal, presets, save, and pair code rendering work 
 
         await w.openTelegramAiModal();
         assert.equal(
+            w.document.getElementById('tg-ai-tab-btn-overview').getAttribute('aria-selected'),
+            'true'
+        );
+        assert.equal(w.document.querySelectorAll('#telegram-ai-modal [role="tab"]').length, 5);
+        assert.equal(w.document.getElementById('tg-ai-pair-user').value, '');
+        assert.equal(w.document.getElementById('tg-ai-pair-btn').disabled, true);
+        w.document.getElementById('tg-ai-question').value = 'Thử truy vấn';
+        assert.equal(w.isModalDirty('telegram-ai-modal'), false);
+        assert.equal(
             w.document.getElementById('telegram-ai-modal').classList.contains('hidden'),
             false
         );
@@ -1215,9 +1427,20 @@ test('UI modal openTelegramAiModal, presets, save, and pair code rendering work 
         assert.deepEqual(postCall.body.analysisScopes, ['sales']);
         assert.equal(postCall.body.llmModel, 'deepseek-chat');
 
+        w.switchTelegramAiTab('links');
+        w.document.getElementById('tg-ai-pair-user').value = 'U-ADMIN';
+        w.telegramPairChanged();
+        assert.equal(w.isModalDirty('telegram-ai-modal'), false);
         await w.generateTelegramPairCode();
         const pairText = w.document.getElementById('tg-ai-pair-result').textContent;
         assert.match(pairText, /\/link ABCD1234/);
+        assert.equal(
+            w.document.querySelector('#tg-ai-pair-result a').href,
+            'https://t.me/nkiot_bot'
+        );
+        w.document.getElementById('tg-ai-pair-user').value = '';
+        w.telegramPairChanged();
+        assert.equal(w.document.getElementById('tg-ai-pair-result').textContent, '');
     } finally {
         dom.window.close();
     }
@@ -1268,9 +1491,15 @@ test('Unified Settings Center tabs, VTP webhook presets, Telegram AI tabs, and R
         });
 
         // 1. Open Settings directly on 'payment' tab and verify VietQR badge
-        w.openSettingsModal('payment');
+        w.openSettingsPage('payment');
+        assert.equal(w.eval('state.currentView'), 'settings');
+        assert.ok(w.document.getElementById('nav-settings').classList.contains('nav-item-active'));
         assert.equal(
-            w.document.getElementById('settings-modal').classList.contains('hidden'),
+            w.document.querySelector('#settings-modal, #view-settings[role="dialog"]'),
+            null
+        );
+        assert.equal(
+            w.document.getElementById('view-settings').classList.contains('hidden'),
             false
         );
         assert.equal(
@@ -1333,10 +1562,11 @@ test('Unified Settings Center tabs, VTP webhook presets, Telegram AI tabs, and R
         // 5. RBAC hides Settings & Staff sidebar/menu entries for non-permitted staff
         w.getCurrentUser = () => ({ id: 'U-STAFF', role: 'staff', permissions: { pos: true } });
         w.applyUserPermissionsToUI();
-        assert.equal(w.document.getElementById('btn-header-settings').style.display, 'none');
-        assert.equal(w.document.getElementById('btn-menu-settings').style.display, 'none');
+        assert.equal(w.document.getElementById('btn-header-settings'), null);
+        assert.equal(w.document.getElementById('btn-menu-settings'), null);
         assert.equal(w.document.getElementById('nav-settings').style.display, 'none');
-        assert.equal(w.document.getElementById('nav-staff').style.display, 'none');
+        assert.equal(w.document.getElementById('nav-staff'), null);
+        assert.equal(w.document.getElementById('settings-staff').hidden, true);
     } finally {
         dom.window.close();
     }
