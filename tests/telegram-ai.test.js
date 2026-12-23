@@ -94,6 +94,7 @@ function seedFixture() {
         DELETE FROM telegram_pair_codes;
         DELETE FROM telegram_pending_actions;
         DELETE FROM telegram_messages;
+        DELETE FROM app_meta WHERE key='tg_analysis_audit';
         DELETE FROM app_meta WHERE key IN ('tg_ai_config', 'tg_ai_enc_key', 'tenant_status', 'bank_sepay_config');
         DELETE FROM bank_transaction_allocations;
         DELETE FROM bank_reconciliation_history;
@@ -1012,6 +1013,105 @@ test('proactive alerts fire on VTP 505, COD dispute, and new SePay webhook trans
     assert.equal(alerts.length, beforeBankAlerts + 1);
 });
 
+test('Level 3 is opt-in, restricted to private chats and independent from write access', async () => {
+    const secret = 'analysis_test_secret';
+    const initial = tgConfig.saveConfig({
+        enabled: true,
+        botToken: '111:TOKEN',
+        webhookSecret: secret,
+        allowWriteActions: false
+    });
+    assert.equal(initial.analysisEnabled, false);
+    assert.throws(() => tgConfig.saveConfig({ analysisEnabled: true, analysisScopes: [] }));
+    assert.throws(() => tgConfig.saveConfig({ analysisScopes: ['sql'] }));
+    const admin = db.readSnapshot().users.find((u) => u.role === 'admin');
+    for (const [id, userId] of [
+        ['703', admin.id],
+        ['704', 'U-STAFF-A']
+    ]) {
+        const pair = tgService.createPairCode(admin, userId);
+        tgService.redeemPairCode({ code: pair.code, telegramUserId: id, chatId: id });
+    }
+    const day = db.readSnapshot().invoices[0].time.split(' ')[0].split('/').reverse().join('-');
+    let name = 'analyze_sales';
+    let args = { from: day, to: day, branch: 'Chi nhánh A', groupBy: 'product' };
+    let names, result;
+    mockFetchRecorder((url, body) => {
+        if (!url.endsWith('/chat/completions')) return {};
+        names = body.tools.map((t) => t.function.name);
+        const last = body.messages.at(-1);
+        if (last.role === 'tool') {
+            result = JSON.parse(last.content);
+            return { json: { choices: [{ message: { role: 'assistant', content: 'OK' } }] } };
+        }
+        const call = {
+            type: 'function',
+            id: 'a1',
+            function: { name, arguments: JSON.stringify(args) }
+        };
+        return { json: { choices: [{ message: { role: 'assistant', tool_calls: [call] } }] } };
+    });
+    const ask = async (user = 703, chat = user) => {
+        result = undefined;
+        const reply = await tgService.handleWebhook(
+            { message: { from: { id: user }, chat: { id: chat }, text: 'Phân tích' } },
+            secret
+        );
+        assert.equal(reply.reply, 'OK', reply.error);
+        assert.deepEqual(reply.stagedActionIds, []);
+        return result;
+    };
+    assert.ok((await ask()).error);
+    assert.ok(!names.includes(name));
+    tgConfig.saveConfig({ analysisEnabled: true, analysisScopes: ['sales'] });
+    assert.ok((await ask(704)).error);
+    assert.ok(!names.includes(name));
+    assert.ok((await ask(703, -10)).error);
+    assert.ok(!names.includes(name));
+    const sale = await ask();
+    assert.ok(names.includes(name));
+    assert.ok(!names.some((s) => s.startsWith('propose_')));
+    assert.equal(sale.totals.netRevenue, 1000000);
+    assert.equal(sale.totals.grossProfit, 600000);
+    assert.equal(sale.rows[0].group, 'CASE01');
+    assert.doesNotMatch(JSON.stringify(sale), /SECRET-B|0912345678/);
+    const data = db.getAllData();
+    data.users.find((u) => u.id === 'U-STAFF-A').permissions.reports = true;
+    db.saveAllData(data);
+    args = { from: day, to: day, branch: 'Chi nhánh B' };
+    assert.ok((await ask(704)).error);
+    args = { from: day, to: day };
+    assert.equal((await ask(704)).totals.netRevenue, 1000000);
+    args = { from: '2026-02-31', to: day };
+    assert.ok((await ask()).error);
+    args = { from: day, to: day, branch: 'Chi nhánh A' };
+    name = 'analyze_cash';
+    assert.ok((await ask()).error);
+    tgConfig.saveConfig({ analysisScopes: ['cash', 'staff', 'customers', 'imei', 'inventory'] });
+    assert.equal((await ask()).expense, 5200000);
+    name = 'analyze_staff';
+    assert.equal((await ask()).rows[0].group, 'Nhân viên A');
+    name = 'analyze_customers';
+    const customers = await ask();
+    assert.equal(customers.rows[0].group, 'KH001');
+    assert.doesNotMatch(JSON.stringify(customers), /Hùng|0912345678/);
+    name = 'analyze_inventory';
+    args = { branch: 'Chi nhánh A', limit: 1 };
+    const stock = await ask();
+    assert.equal(stock.totalRows, 2);
+    assert.equal(stock.totalCost, 51000000);
+    assert.equal(stock.rows.length, 1);
+    name = 'analyze_imei';
+    args = { serial: '350001111111111' };
+    assert.equal((await ask()).stock[0].code, 'IP15PM');
+    const audit = db
+        .getDb()
+        .prepare("SELECT value FROM app_meta WHERE key='tg_analysis_audit'")
+        .get();
+    assert.equal(JSON.parse(audit.value)[0].scope, 'imei');
+    assert.ok(!audit.value.includes(args.serial));
+});
+
 test('UI modal openTelegramAiModal, presets, save, and pair code rendering work in JSDOM', async () => {
     const dom = new JSDOM(html, { url: 'https://shop.nkiot.vn/', runScripts: 'outside-only' });
     const w = dom.window;
@@ -1099,11 +1199,20 @@ test('UI modal openTelegramAiModal, presets, save, and pair code rendering work 
         assert.equal(w.document.getElementById('tg-ai-llm-model').value, 'deepseek-chat');
 
         w.document.getElementById('tg-ai-enabled').checked = true;
+        w.switchTelegramAiTab('analysis');
+        const fields = w.document.getElementById('tg-ai-analysis-fields');
+        assert.equal(fields.disabled, true);
+        w.document.getElementById('tg-ai-analysis-enabled').checked = true;
+        w.updateTelegramAnalysisFields();
+        assert.equal(fields.disabled, false);
+        fields.querySelector('[value="sales"]').checked = true;
         await w.saveTelegramAiConfig({ preventDefault() {} });
         const postCall = requests.find(
             (r) => r.url === '/api/telegram/config' && r.method === 'POST'
         );
         assert.equal(postCall.body.enabled, true);
+        assert.equal(postCall.body.analysisEnabled, true);
+        assert.deepEqual(postCall.body.analysisScopes, ['sales']);
         assert.equal(postCall.body.llmModel, 'deepseek-chat');
 
         await w.generateTelegramPairCode();
