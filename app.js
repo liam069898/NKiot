@@ -166,36 +166,42 @@ async function initApp() {
             }
         }
     } catch {}
-    const ready = await KVStore.init();
-    showLoginScreen(!ready);
-    if (ready) {
-        renderAppLogo();
-        renderBranchSelector();
-        renderCategorySelectOptions();
-        applyUserPermissionsToUI();
-        restorePosDraft();
+    try {
+        const ready = await KVStore.init();
+        if (ready) {
+            renderAppLogo();
+            renderBranchSelector();
+            renderCategorySelectOptions();
+            applyUserPermissionsToUI();
+            restorePosDraft();
 
-        let savedView = null;
-        try {
-            if (typeof localStorage !== 'undefined') {
-                savedView = localStorage.getItem('minikiot_active_view');
+            let savedView = null;
+            try {
+                if (typeof localStorage !== 'undefined') {
+                    savedView = localStorage.getItem('minikiot_active_view');
+                }
+            } catch {}
+
+            const savedPermMap = {
+                delivery: 'shipping',
+                posDelivery: 'shipping',
+                sharedWarehouse: 'products'
+            };
+            if (
+                savedView === 'settings'
+                    ? canOpenSettingsPage()
+                    : savedView && hasPermission(savedPermMap[savedView] || savedView)
+            ) {
+                await switchView(savedView);
+            } else {
+                navigateAfterLogin();
             }
-        } catch {}
-
-        const savedPermMap = {
-            delivery: 'shipping',
-            posDelivery: 'shipping',
-            sharedWarehouse: 'products'
-        };
-        if (
-            savedView === 'settings'
-                ? canOpenSettingsPage()
-                : savedView && hasPermission(savedPermMap[savedView] || savedView)
-        ) {
-            switchView(savedView);
+            showLoginScreen(false);
         } else {
-            navigateAfterLogin();
+            showLoginScreen(true);
         }
+    } finally {
+        hideAppBootLoader();
     }
 }
 
@@ -1344,7 +1350,6 @@ function setupModalAccessibility() {
         'set-logo-url': 'Đường dẫn ảnh logo cửa hàng',
         'set-branch': 'Tên chi nhánh hiện tại',
         'stocktake-add-product-select': 'Chọn sản phẩm thêm vào phiếu kiểm kho',
-        'transfer-add-product-select': 'Chọn sản phẩm thêm vào phiếu chuyển kho',
         'rec-person': 'Người nộp tiền',
         'pay-person': 'Người nhận tiền',
         'staff-search-input': 'Tìm kiếm nhân viên theo tên hoặc tài khoản',
@@ -10894,6 +10899,125 @@ function renderStocktakeDetailHtml(st) {
 // --- 3C. TRANSFERS (CHUYỂN HÀNG CHI NHÁNH) ---
 let activeTransferItems = [];
 
+function getTransferSourceBranch() {
+    const currentBranch = getCurrentBranch();
+    if (currentBranch !== ALL_BRANCHES) return currentBranch;
+    const branches = KVStore.data?.branches || [];
+    const defaultBranch = branches.find((branch) => branch.isDefault) || branches[0];
+    return defaultBranch?.name || FALLBACK_BRANCH;
+}
+
+function setupTransferProductSearch(branch) {
+    const modal = document.getElementById('create-transfer-modal');
+    const input = modal?.querySelector('#transfer-add-product-select');
+    const dropdown = modal?.querySelector('#transfer-product-search-results');
+    if (!input || !dropdown) return;
+
+    const branchProducts = (KVStore.data?.products || []).filter(
+        (product) => (product.branch || FALLBACK_BRANCH) === branch
+    );
+    const products = branchProducts.map((product) => ({
+        product,
+        fields: [product.name, product.code, product.barcode].map(foldText)
+    }));
+
+    function close() {
+        dropdown.classList.add('hidden');
+        dropdown.replaceChildren();
+        input.setAttribute('aria-expanded', 'false');
+        input.removeAttribute('aria-activedescendant');
+    }
+
+    function render() {
+        const query = foldText(input.value);
+        const matches = products.filter(({ fields }) => fields.some((v) => v.includes(query)));
+        input.removeAttribute('aria-activedescendant');
+        dropdown.innerHTML = matches
+            .map(
+                ({ product }, index) => renderHTML`
+                <div
+                    role="option"
+                    id="transfer-product-option-${index}"
+                    data-transfer-product-code="${product.code}"
+                    aria-selected="false"
+                    class="flex cursor-pointer items-center justify-between gap-3 border-b border-gray-50 px-3 py-2 hover:bg-gray-50"
+                >
+                    <span class="min-w-0">
+                        <span class="block text-[13px] font-semibold text-gray-800">${product.name}</span>
+                        <span class="mt-0.5 block truncate font-mono text-[11px] text-gray-500">${product.code}${product.barcode ? ` · ${product.barcode}` : ''}</span>
+                    </span>
+                    <span class="shrink-0 text-[12px] font-semibold ${product.stock > 0 ? 'text-emerald-700' : 'text-rose-600'}">Tồn: ${product.stock || 0}</span>
+                </div>
+            `
+            )
+            .join('');
+        if (!matches.length) {
+            dropdown.innerHTML = renderHTML`
+                <div role="status" class="px-3 py-3 text-center text-[13px] text-gray-500">
+                    Không tìm thấy hàng hóa phù hợp.
+                </div>
+            `;
+        }
+        dropdown.scrollTop = 0;
+        dropdown.classList.remove('hidden');
+        input.setAttribute('aria-expanded', 'true');
+    }
+
+    input.value = '';
+    close();
+    input.onfocus = render;
+    input.oninput = render;
+    input.onclick = () => {
+        if (dropdown.classList.contains('hidden')) render();
+    };
+    input.onblur = close;
+    // Keep focus on the input so pressing an option or the dropdown does not blur it.
+    dropdown.onmousedown = (event) => event.preventDefault();
+    dropdown.onclick = (event) => {
+        const option = event.target.closest('[data-transfer-product-code]');
+        if (!option) return;
+        addTransferProductRow(option.dataset.transferProductCode);
+        input.value = '';
+        close();
+    };
+    input.onkeydown = (event) => {
+        if (event.isComposing) return;
+        const { key } = event;
+        const open = !dropdown.classList.contains('hidden');
+        if (key === 'Escape' && open) {
+            event.preventDefault();
+            event.stopPropagation();
+            close();
+            return;
+        }
+        if (!['Enter', 'ArrowDown', 'ArrowUp'].includes(key)) return;
+        event.preventDefault();
+        if (!open) render();
+        if (dropdown.classList.contains('hidden')) return;
+        const first = dropdown.querySelector('[role="option"]');
+        if (!first) return;
+        const active = dropdown.querySelector('[aria-selected="true"]');
+        if (key === 'Enter') {
+            if (active || input.value.trim()) {
+                (active || first).click();
+            }
+            return;
+        }
+        let next;
+        if (key === 'ArrowDown') {
+            next = active?.nextElementSibling || first;
+        } else {
+            next = active?.previousElementSibling || dropdown.lastElementChild;
+        }
+        active?.classList.remove('bg-orange-50');
+        active?.setAttribute('aria-selected', 'false');
+        next.classList.add('bg-orange-50');
+        next.setAttribute('aria-selected', 'true');
+        input.setAttribute('aria-activedescendant', next.id);
+        next.scrollIntoView?.({ block: 'nearest' });
+    };
+}
+
 let transferSortField = null;
 let transferSortAsc = true;
 
@@ -11071,16 +11195,10 @@ function openCreateTransferModal() {
     const modal = document.getElementById('create-transfer-modal');
     if (!modal) return;
 
-    const transfers = KVStore.data?.transfers || [];
     const nextCode = makeCode('PCH');
 
     document.getElementById('transfer-modal-code').textContent = nextCode;
-    const currentBranch = getCurrentBranch();
-    const isAll = currentBranch === ALL_BRANCHES;
-    const defaultBranch =
-        ((KVStore.data.branches || []).find((b) => b.isDefault) || (KVStore.data.branches || [])[0])
-            ?.name || FALLBACK_BRANCH;
-    const effectiveFromBranch = isAll ? defaultBranch : currentBranch;
+    const effectiveFromBranch = getTransferSourceBranch();
     document.getElementById('transfer-from-branch-input').value = effectiveFromBranch;
 
     // Populate toBranch select
@@ -11104,21 +11222,8 @@ function openCreateTransferModal() {
 
     document.getElementById('transfer-note-input').value = '';
 
-    // Populate product select from current branch only
-    const prodSelect = document.getElementById('transfer-add-product-select');
-    if (prodSelect) {
-        const branchProducts = (KVStore.data?.products || []).filter(
-            (p) => (p.branch || FALLBACK_BRANCH) === effectiveFromBranch
-        );
-        prodSelect.innerHTML =
-            trustedHTML('<option value="">+ Chọn hàng hóa cần chuyển...</option>') +
-            branchProducts
-                .map(
-                    (p) =>
-                        renderHTML`<option value="${p.code}">${p.code} - ${p.name} (Tồn tại kho gửi: ${p.stock})</option>`
-                )
-                .join('');
-    }
+    // Attach the searchable product picker for the sending branch.
+    setupTransferProductSearch(effectiveFromBranch);
 
     activeTransferItems = [];
     renderTransferRows();
@@ -11127,12 +11232,7 @@ function openCreateTransferModal() {
 
 function addTransferProductRow(code) {
     if (!code) return;
-    const currentBranch = getCurrentBranch();
-    const isAll = currentBranch === ALL_BRANCHES;
-    const defaultBranch =
-        ((KVStore.data.branches || []).find((b) => b.isDefault) || (KVStore.data.branches || [])[0])
-            ?.name || FALLBACK_BRANCH;
-    const effectiveFromBranch = isAll ? defaultBranch : currentBranch;
+    const effectiveFromBranch = getTransferSourceBranch();
     const p = (KVStore.data?.products || []).find(
         (item) => item.code === code && (item.branch || FALLBACK_BRANCH) === effectiveFromBranch
     );
@@ -11200,7 +11300,7 @@ function renderTransferRows() {
         tbody.innerHTML = renderHTML`
             <tr>
                 <td colspan="9" class="py-8 text-center text-gray-400 text-[13px]">
-                    Chưa có hàng hóa nào được chọn để chuyển. Hãy chọn hàng từ danh sách phía trên.
+                    Nhập tên hoặc mã hàng ở ô phía trên, sau đó chọn hàng hóa cần chuyển.
                 </td>
             </tr>
         `;
@@ -22351,7 +22451,33 @@ function hasPermission(permKey) {
     return Boolean(user.permissions[permKey]);
 }
 
+let appBootLoaderTimer = null;
+function hideAppBootLoader() {
+    const loader = document.getElementById('app-boot-loader');
+    if (!loader || loader.classList.contains('hidden')) return;
+    loader.setAttribute('aria-busy', 'false');
+    if (appBootLoaderTimer) {
+        clearTimeout(appBootLoaderTimer);
+        appBootLoaderTimer = null;
+    }
+    const reduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced || !loader.offsetWidth) {
+        loader.classList.add('hidden');
+        loader.classList.remove('boot-loader-leaving');
+        return;
+    }
+    loader.classList.add('boot-loader-leaving');
+    appBootLoaderTimer = setTimeout(() => {
+        appBootLoaderTimer = null;
+        loader.classList.add('hidden');
+        loader.classList.remove('boot-loader-leaving');
+    }, 200);
+}
+
 function showLoginScreen(show) {
+    hideAppBootLoader();
     const el = document.getElementById('login-screen');
     const mgmt = document.getElementById('management-layout');
     const pos = document.getElementById('pos-layout');

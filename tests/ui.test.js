@@ -6972,6 +6972,83 @@ test('Exchange UX/UI overhaul: filters, distinct badges, history cards, 2-pane w
     }
 });
 
+test('Create transfer modal searches products by name at the sending branch and supports keyboard and click selection', () => {
+    const w = browser().window;
+    try {
+        const doc = w.document;
+        w.setupKeyboardShortcuts();
+        w.eval(`
+            KVStore.data.settings.branch = 'Kalo HCM';
+            KVStore.data.branches = [
+                { id: 'CN01', name: 'Kalo HCM', isDefault: true },
+                { id: 'CN02', name: 'Chi nhánh Hà Nội' }
+            ];
+            KVStore.data.products = [
+                { branch: 'Chi nhánh Hà Nội', code: 'HN1', name: 'Đồng hồ đỏ', stock: 5 },
+                { branch: 'Kalo HCM', code: 'DH1', name: 'Đồng hồ xanh', stock: 0 },
+                { branch: 'Kalo HCM', code: 'DH2', name: 'Đồng hồ đỏ', stock: 2, costPrice: 100 },
+                { branch: 'Kalo HCM', code: 'SC1', name: 'Củ sạc nhanh', stock: 3, costPrice: 50 }
+            ];
+            openCreateTransferModal();
+        `);
+        const modal = doc.getElementById('create-transfer-modal');
+        const input = doc.querySelector('#create-transfer-modal input[role="combobox"]');
+        const list = doc.getElementById(input.getAttribute('aria-controls'));
+        const search = (value) => {
+            input.value = value;
+            input.dispatchEvent(new w.Event('input', { bubbles: true }));
+        };
+        const press = (key) => {
+            input.dispatchEvent(new w.KeyboardEvent('keydown', { key, bubbles: true }));
+        };
+
+        // Typing without Vietnamese accents matches accented names of the sending branch.
+        input.focus();
+        search('dong ho do');
+        assert.equal(input.getAttribute('aria-expanded'), 'true');
+        assert.equal(list.querySelectorAll('[role="option"]').length, 1);
+        assert.match(list.textContent, /DH2/);
+        assert.match(list.textContent, /Tồn: 2/);
+        search('HN1');
+        assert.equal(list.querySelectorAll('[role="option"]').length, 0);
+        assert.match(list.textContent, /Không tìm thấy hàng hóa phù hợp/);
+
+        // Enter adds the highlighted option and clears the search box for the next product.
+        search('dong ho do');
+        press('Enter');
+        assert.match(doc.getElementById('transfer-items-tbody').textContent, /DH2/);
+        assert.equal(input.value, '');
+        assert.equal(input.getAttribute('aria-expanded'), 'false');
+        assert.equal(doc.activeElement, input);
+
+        // Clicking an option adds it; choosing it again raises quantity within stock.
+        search('cu sac');
+        list.querySelector('[role="option"]').click();
+        search('SC1');
+        list.querySelector('[role="option"]').click();
+        assert.equal(doc.getElementById('transfer-sum-count').textContent, '2');
+        assert.equal(doc.getElementById('transfer-sum-qty').textContent, '3');
+        assert.equal(doc.getElementById('transfer-sum-total').textContent, '200 đ');
+
+        // Escape closes only the suggestion list, not the transfer modal.
+        search('dong ho');
+        press('Escape');
+        assert.equal(input.getAttribute('aria-expanded'), 'false');
+        assert.ok(list.classList.contains('hidden'));
+        assert.equal(modal.classList.contains('hidden'), false);
+
+        // Blurring the input also closes the list; focusing it again reopens it.
+        doc.getElementById('transfer-note-input').focus();
+        input.focus();
+        assert.equal(input.getAttribute('aria-expanded'), 'true');
+        doc.getElementById('transfer-note-input').focus();
+        assert.equal(input.getAttribute('aria-expanded'), 'false');
+        assert.ok(list.classList.contains('hidden'));
+    } finally {
+        w.close();
+    }
+});
+
 test('UI consistency audit fixes: tokens, unified toolbars/tables, return modals, single collapse button, form close guards and admin SVGs', () => {
     const dom = browser(),
         w = dom.window;
@@ -7384,5 +7461,76 @@ test('Deep cleanup regression: removed dead modals & nav-more, 3x3 quick-create,
         );
     } finally {
         w.close();
+    }
+});
+
+test('App boot loader replaces login-screen flash on reload for authenticated and unauthenticated sessions', async () => {
+    // 1. Authenticated reload: boot loader shows initially, login-screen stays hidden throughout
+    const domAuthed = browser();
+    try {
+        const w = domAuthed.window;
+        const doc = w.document;
+        const loader = doc.getElementById('app-boot-loader');
+        const login = doc.getElementById('login-screen');
+        const mgmt = doc.getElementById('management-layout');
+        const pos = doc.getElementById('pos-layout');
+
+        assert.ok(loader, 'boot loader exists');
+        assert.equal(loader.parentElement, doc.body, 'boot loader must be a direct child of body');
+        assert.equal(loader.classList.contains('hidden'), false, 'boot loader is visible initially');
+        assert.equal(loader.getAttribute('aria-busy'), 'true');
+        assert.equal(login.classList.contains('hidden'), true, 'login screen starts hidden');
+        assert.equal(mgmt.classList.contains('hidden'), true, 'management layout starts hidden');
+        assert.equal(pos.classList.contains('hidden'), true, 'pos layout starts hidden');
+
+        let loginFlashed = false;
+        w.eval(`
+            KVStore.init = async () => true;
+        `);
+        const origShow = w.showLoginScreen;
+        w.showLoginScreen = (show) => {
+            if (show) loginFlashed = true;
+            return origShow(show);
+        };
+        await w.initApp();
+
+        assert.equal(loginFlashed, false, 'login screen must never flash during authenticated reload');
+        assert.equal(login.classList.contains('hidden'), true, 'login screen remains hidden');
+        assert.equal(loader.classList.contains('hidden'), true, 'boot loader hides after init');
+        assert.equal(loader.getAttribute('aria-busy'), 'false');
+        assert.equal(mgmt.classList.contains('hidden'), false, 'management layout becomes visible');
+    } finally {
+        domAuthed.window.close();
+    }
+
+    // 2. Unauthenticated reload: boot loader hides and login screen appears without revealing app layout
+    const domGuest = browser();
+    try {
+        const w = domGuest.window;
+        const doc = w.document;
+        const loader = doc.getElementById('app-boot-loader');
+        const login = doc.getElementById('login-screen');
+        const mgmt = doc.getElementById('management-layout');
+
+        w.eval('KVStore.user = null; KVStore.init = async () => false;');
+        await w.initApp();
+
+        assert.equal(loader.classList.contains('hidden'), true, 'boot loader hides for guest');
+        assert.equal(login.classList.contains('hidden'), false, 'login screen becomes visible');
+        assert.equal(mgmt.classList.contains('hidden'), true, 'management layout remains hidden');
+    } finally {
+        domGuest.window.close();
+    }
+
+    // 3. Unexpected init failure: boot loader still dismisses via finally guard
+    const domErr = browser();
+    try {
+        const w = domErr.window;
+        const loader = w.document.getElementById('app-boot-loader');
+        w.eval('KVStore.init = async () => { throw new Error("network"); };');
+        await assert.rejects(() => w.initApp(), /network/);
+        assert.equal(loader.classList.contains('hidden'), true, 'boot loader never gets stuck');
+    } finally {
+        domErr.window.close();
     }
 });
